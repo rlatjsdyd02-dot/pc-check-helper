@@ -1,6 +1,6 @@
 ﻿#requires -version 2.0
 <#
-  PC 점검 도우미 v3.0  (Windows XP ~ 11, 32/64비트, PowerShell 2.0 이상)
+  PC 점검 도우미 v4.0  (Windows XP ~ 11, 32/64비트, PowerShell 2.0 이상)
   - USB: "시작.bat"을 더블클릭 → 보고서와 기록은 USB에 저장
   - 인터넷: 명령어 한 줄(run.ps1) → 보고서와 기록은 고객 PC 바탕화면의 "PC점검도우미" 폴더에 저장
 #>
@@ -14,7 +14,7 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
-$KitVersion     = '3.0'
+$KitVersion     = '4.0'
 $OldDriverYears = 2
 
 $ScriptPath = $MyInvocation.MyCommand.Path
@@ -25,7 +25,7 @@ $DataRoot  = $DataRoot.TrimEnd('\')                   # "E:\" → "E:" (명령�
 $ReportDir = Join-Path $DataRoot '보고서'
 $LogDir    = Join-Path $DataRoot '기록'
 
-foreach ($lib in 'Compat', 'Common', 'SystemInfo', 'Performance', 'Health', 'Security', 'Snmp', 'Printer', 'Customer', 'Report') {
+foreach ($lib in 'Compat', 'Common', 'SystemInfo', 'Performance', 'Health', 'Security', 'Snmp', 'Printer', 'Customer', 'Optimize', 'Report') {
     . (Join-Path $KitDir "lib\$lib.ps1")
 }
 
@@ -59,6 +59,8 @@ if ($SelfTest) {
     Get-StartupItems | Select-Object State, Mode, Desc, Where, Protect | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
     Write-Host '--- 임시 파일'
     Measure-TempTargets (Get-TempTargets) | Select-Object Name, SizeText, FileCount, Blocked | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
+    Write-Host '--- 최적화 상태'
+    Get-OptimizeStatus | ForEach-Object { Write-Host ("  {0}: {1}" -f $_.K, $_.V) }
     Write-Host '--- 드라이버 폴더 INF'
     Find-DriverInfs | Select-Object -First 10 Model, Folder | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
     return
@@ -128,6 +130,13 @@ while ($true) {
     Write-Host '  [안전 / 기타]' -ForegroundColor Cyan
     Write-Host '   12. 복원 지점 만들기 (정리 작업 전 권장)'
     Write-Host '   13. 보고서 폴더 열기'
+    Write-Host '  [최적화] (모두 되돌리기 가능)' -ForegroundColor Cyan
+    Write-Host '   14. 빠른 최적화 (한 번에)'
+    Write-Host '   15. 최적화 골라서 하기 (조각 모음 포함)'
+    Write-Host '   16. 큰 폴더·파일 찾기 (보여 주기만)'
+    Write-Host '   17. 시스템 파일 검사·복구 (15~40분)'
+    Write-Host '   18. Windows 업데이트 찌꺼기 정리'
+    Write-Host '   19. 최적화 되돌리기'
     Write-Host '    0. 종료'
     Write-Host ''
     $choice = ([string](Read-Host '  번호를 고르세요')).Trim()
@@ -147,6 +156,12 @@ while ($true) {
         '11' { New-CustomerReport }
         '12' { New-RestorePoint }
         '13' { Initialize-Dir $ReportDir; Start-Process explorer.exe "`"$ReportDir`"" }
+        '14' { Invoke-QuickOptimize }
+        '15' { Invoke-OptimizeMenu }
+        '16' { Find-BigFolders }
+        '17' { Invoke-SystemFileCheck }
+        '18' { Invoke-ComponentCleanup }
+        '19' { Invoke-OptimizeUndo }
         '0'  { exit }
         default { Write-Host ' 잘못된 번호입니다.' -ForegroundColor Red }
     }

@@ -61,7 +61,7 @@ function New-FullReport([switch]$CheckWU) {
     Step '메모리·배터리';          $raminfo = Get-RamInfo; $battery = @(Get-BatteryInfo)
     Step '비정상 종료 기록';       $crash = Get-CrashEvents 30
     Step '보안 (조금 걸림)';       $sec = Get-SecurityInfo
-    Step '네트워크';               $net = @(Get-NetworkInfo)
+    Step '네트워크·최적화 상태';   $net = @(Get-NetworkInfo); $opt = @(Get-OptimizeStatus)
     Step '프린터·드라이버';        $printers = @(Get-PrinterData); $drivers = @(Get-DriverData $printers); $spooler = Get-SpoolerInfo; $problems = @(Get-ProblemDevices)
     $wu = New-Obj @{ Checked = $false; Ok = $false; Items = @(); Message = '확인하지 않음' }
     if ($CheckWU) { Step 'Windows Update 드라이버 (최대 2분)'; $wu = Get-WUDriverUpdates } else { Step 'Windows Update 확인 건너뜀' }
@@ -89,7 +89,7 @@ function New-FullReport([switch]$CheckWU) {
     if ($cpu -ge 80) { Add-Issue 'warn' '속도' "CPU 사용률이 높습니다 ($cpu%). 아래 '실행 중인 프로그램'에서 원인 확인" }
     if ($onStart -ge 10) { Add-Issue 'warn' '속도' "켜진 시작 프로그램 ${onStart}개 → 메뉴 3번으로 줄이면 부팅이 빨라집니다" }
     if ($tempTotal -ge 1GB) { Add-Issue 'warn' '속도' "정리 가능한 임시 파일 $(Format-Size $tempTotal) → 메뉴 4번" }
-    foreach ($d in @($drives | Where-Object { $_._Level })) { Add-Issue $d._Level '디스크' "$($d.Drive) 드라이브 여유 공간 부족 ($($d.Free), $($d.FreePct))" }
+    foreach ($d in @($drives | Where-Object { $_._Level })) { Add-Issue $d._Level '디스크' "$($d.Drive) 드라이브 여유 공간 부족 ($($d.Free), $($d.FreePct)) → 메뉴 16번으로 큰 폴더 확인, 18번으로 업데이트 찌꺼기 정리" }
 
     foreach ($d in @($disks | Where-Object { $_._Level -eq 'bad' -or $_._Level -eq 'warn' })) { Add-Issue $d._Level '하드웨어' "디스크 '$($d.Name)': $($d.Judge)" }
     if ($raminfo.Total -gt 0 -and $raminfo.Total -le 8GB) {
@@ -98,7 +98,8 @@ function New-FullReport([switch]$CheckWU) {
         if ($os.Is64 -or $raminfo.Total -lt 3GB) { Add-Issue 'warn' '하드웨어' "메모리 $($raminfo.TotalText) → $want 이상으로 늘리면 빨라집니다$slotTip" }
     }
     foreach ($b in @($battery | Where-Object { $_._Level -eq 'bad' -or $_._Level -eq 'warn' })) { Add-Issue $b._Level '하드웨어' "배터리 수명 $($b.Health) ($($b.Judge))" }
-    if ($crash.BSOD) { Add-Issue 'bad' '하드웨어' "최근 $($crash.Days)일 동안 블루스크린 $($crash.BSOD)번" }
+    if ($crash.BSOD) { Add-Issue 'bad' '하드웨어' "최근 $($crash.Days)일 동안 블루스크린 $($crash.BSOD)번 → 메뉴 17번 시스템 파일 검사 권장" }
+    foreach ($o in @($opt | Where-Object { $_.K -eq '전원 옵션' -and $_.V -like '*절전 모드라*' })) { Add-Issue 'warn' '속도' "데스크톱인데 전원 옵션이 절전 모드입니다 → 메뉴 14번 빠른 최적화" }
     if ($crash.Power) { Add-Issue 'warn' '하드웨어' "최근 $($crash.Days)일 동안 비정상 종료 $($crash.Power)번" }
 
     if ($sec.OsSupport.Level -eq 'bad' -or $sec.OsSupport.Level -eq 'warn') { Add-Issue $sec.OsSupport.Level '보안' $sec.OsSupport.Text }
@@ -193,6 +194,8 @@ $compareHtml
 $(ConvertTo-KvTable $pcPairs)
 <h2><a name="perf"></a>성능</h2>
 $(ConvertTo-KvTable $perfPairs)
+<h3>최적화 상태</h3>
+$(ConvertTo-KvTable $opt)
 <h3>드라이브</h3>
 $(ConvertTo-HtmlTable $drives @('드라이브','이름','전체','여유','여유 %') @('Drive','Label','Size','Free','FreePct'))
 <h3>메모리를 많이 쓰는 프로그램</h3>

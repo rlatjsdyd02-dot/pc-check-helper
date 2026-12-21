@@ -21,6 +21,7 @@ echo   3. Windows 프린터 추가 창 열기
 echo   4. 프린터 폴더 열기
 echo   5. 네트워크(IP) 정보 보기
 echo   6. 임시 파일 정리 (로그인 사용자 TEMP)
+echo   7. DNS 캐시 비우기 (사이트가 안 열릴 때)
 echo   0. 종료
 echo.
 set "CH="
@@ -31,6 +32,7 @@ if "%CH%"=="3" goto add
 if "%CH%"=="4" goto folder
 if "%CH%"=="5" goto net
 if "%CH%"=="6" goto temp
+if "%CH%"=="7" goto dns
 if "%CH%"=="0" goto :eof
 goto menu
 
@@ -76,6 +78,10 @@ if /i not "%YN%"=="Y" goto done
 del /f /s /q "%TEMP%\*.*" >nul 2>&1
 for /d %%D in ("%TEMP%\*") do rd /s /q "%%D" >nul 2>&1
 echo  완료했습니다.
+goto done
+
+:dns
+ipconfig /flushdns
 goto done
 
 :done
