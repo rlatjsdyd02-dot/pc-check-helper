@@ -25,7 +25,7 @@ $DataRoot  = $DataRoot.TrimEnd('\')                   # "E:\" → "E:" (명령�
 $ReportDir = Join-Path $DataRoot '보고서'
 $LogDir    = Join-Path $DataRoot '기록'
 
-foreach ($lib in 'Compat', 'Common', 'SystemInfo', 'Performance', 'Health', 'Security', 'Snmp', 'Printer', 'Customer', 'PrinterRecord', 'Optimize', 'Report') {
+foreach ($lib in 'Compat', 'Common', 'SystemInfo', 'Performance', 'Health', 'Security', 'Snmp', 'Printer', 'Customer', 'PrinterRecord', 'ScanFolder', 'Optimize', 'Report') {
     . (Join-Path $KitDir "lib\$lib.ps1")
 }
 
@@ -134,7 +134,8 @@ $MainMenu = @(
         (New-MenuItem '연결 방식 바꾸기 (WSD → 고정 IP)' 'Invoke-PrinterPortChange'),
         (New-MenuItem '인쇄 막힘 해결 (스풀러 재시작 + 대기열 비우기)' 'Repair-Spooler'),
         (New-MenuItem '설치 기록 카드 (만들기 / 지난 기록 찾기)' 'Invoke-InstallCardMenu'),
-        (New-MenuItem 'Windows 프린터 설정 열기' 'Open-PrinterSettings')) }),
+        (New-MenuItem 'Windows 프린터 설정 열기' 'Open-PrinterSettings'),
+        (New-MenuItem '스캔 폴더 설정 (복합기 → PC로 스캔)' 'Invoke-ScanFolderSetup')) }),
     (New-Obj @{ Title = '고객';               Hint = '고객 정보 · 작업 확인서';                              Action = ''; Items = @(
         (New-MenuItem '고객 정보 입력' 'Set-CustomerInfo'),
         (New-MenuItem '고객용 작업 확인서 만들기 (인쇄 / PDF)' 'New-CustomerReport')) }),

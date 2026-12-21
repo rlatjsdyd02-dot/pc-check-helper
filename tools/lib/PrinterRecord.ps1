@@ -145,6 +145,22 @@ function New-InstallCard([string]$name, [string]$testResult = '', $memo = $null)
     $serial = if ($snmp) { [string]$snmp.Serial } else { '' }
     $pages = if ($snmp -and $null -ne $snmp.Pages) { '{0:N0}' -f $snmp.Pages } else { '' }
     $stamp = Get-Date
+    $pagesRaw = if ($snmp -and $null -ne $snmp.Pages) { [string][long]$snmp.Pages } else { '' }
+    $supText = if ($snmp) { ConvertTo-SupplyText $snmp.Supplies } else { '' }
+
+    # 같은 프린터의 지난 기록이 있으면 매수·소모품 비교
+    $histHtml = ''
+    if ($snmp) {
+        $key = Get-RecordKey (New-Obj @{ Serial = $serial; Mac = $mac; Ip = $ip })
+        $prev = @(Get-InstallRecords | Where-Object { (Get-RecordKey $_) -eq $key -and ($_.Pages -or $_.Supplies) })
+        if ($prev.Count) {
+            $pts = @(@($prev | ForEach-Object { ConvertTo-UsagePoint $_ }) + @(New-UsagePoint $stamp $pagesRaw $supText '이번'))
+            $st = Get-UsageStats $pts
+            $histHtml = '<h2>지난 방문 대비</h2>' + (ConvertTo-HtmlTable $st.Rows @('날짜', '총 인쇄 매수', '늘어난 매수', '기간', '하루 평균') @('Date', 'Pages', 'Inc', 'Span', 'Avg'))
+            if ($null -ne $st.PerDay) { $histHtml += "<p>하루 평균 약 $('{0:N0}' -f $st.PerDay)장, 한 달(30일) 약 $('{0:N0}' -f ($st.PerDay * 30))장</p>" }
+            if (@($st.Supplies).Count) { $histHtml += "<ul class='sum'>" + ((@($st.Supplies | ForEach-Object { "<li class='$($_.Level)'>$(Enc $_.Text)</li>" })) -join '') + '</ul>' }
+        }
+    }
 
     $printerPairs = @(
         (KV '프린터 이름' $name),
@@ -189,6 +205,7 @@ $(ConvertTo-KvTable $infoPairs)
 <h2>프린터</h2>
 $(ConvertTo-KvTable $printerPairs)
 $supHtml
+$histHtml
 <h2>연결한 PC</h2>
 $(ConvertTo-KvTable $pcPairs)
 $memoHtml
@@ -197,13 +214,13 @@ $memoHtml
 "@
     Initialize-Dir $ReportDir
     $who = if ($company) { $company } else { $env:COMPUTERNAME }
-    $file = '설치기록_{0}_{1}_{2}.html' -f $stamp.ToString('yyyyMMdd_HHmm'), (ConvertTo-SafeFileName $who), (ConvertTo-SafeFileName $name)
+    $file = '설치기록_{0}_{1}_{2}.html' -f $stamp.ToString('yyyyMMdd_HHmmss'), (ConvertTo-SafeFileName $who), (ConvertTo-SafeFileName $name)
     $path = Join-Path $ReportDir $file
     Write-Utf8File $path $html
 
     # 찾아보기용 목록 (탭으로 구분, 한 줄에 한 건)
     Initialize-Dir $LogDir
-    $fields = @($stamp.ToString('yyyy-MM-dd HH:mm'), $company, $place, $name, $model, $ip, $serial, $env:COMPUTERNAME, $file, $mac) | ForEach-Object { ([string]$_) -replace '[\t\r\n]+', ' ' }
+    $fields = @($stamp.ToString('yyyy-MM-dd HH:mm'), $company, $place, $name, $model, $ip, $serial, $env:COMPUTERNAME, $file, $mac, $pagesRaw, $supText) | ForEach-Object { ([string]$_) -replace '[\t\r\n]+', ' ' }
     [IO.File]::AppendAllText((Get-CardIndexPath), ((@($fields) -join "`t") + "`r`n"), (New-Object System.Text.UTF8Encoding $true))
     Write-WorkLog "설치 기록 카드: $name"
     Write-Host "    저장: $path" -ForegroundColor Green
@@ -217,7 +234,7 @@ function Get-InstallRecords {
     foreach ($l in (Get-Content -LiteralPath $f -Encoding UTF8)) {
         $x = ([string]$l).Split("`t")
         if ($x.Count -lt 9) { continue }
-        [void]$rows.Add((New-Obj @{ Date = $x[0]; Company = $x[1]; Place = $x[2]; Name = $x[3]; Model = $x[4]; Ip = $x[5]; Serial = $x[6]; Pc = $x[7]; File = $x[8]; Mac = $(if ($x.Count -gt 9) { $x[9] } else { '' }) }))
+        [void]$rows.Add((New-Obj @{ Date = $x[0]; Company = $x[1]; Place = $x[2]; Name = $x[3]; Model = $x[4]; Ip = $x[5]; Serial = $x[6]; Pc = $x[7]; File = $x[8]; Mac = $(if ($x.Count -gt 9) { $x[9] } else { '' }); Pages = $(if ($x.Count -gt 10) { $x[10] } else { '' }); Supplies = $(if ($x.Count -gt 11) { $x[11] } else { '' }) }))
     }
     return @($rows)
 }
@@ -252,6 +269,7 @@ function Invoke-InstallCardMenu {
     Write-Host ' 프린터 모델·IP·MAC·시리얼·드라이버·인쇄 매수를 한 장으로 저장합니다. 다음 방문 때 찾아볼 수 있습니다.' -ForegroundColor DarkGray
     Write-Host '  1. 이 PC의 프린터로 기록 카드 만들기'
     Write-Host '  2. 지난 설치 기록 찾기'
+    Write-Host '  3. 소모품·인쇄 매수 비교 (방문 이력, 교체 시기 예상)'
     $a = ([string](Read-Host '  번호 (엔터 = 취소)')).Trim()
     if ($a -eq '1') {
         $name = Select-InstalledPrinter '  기록할 프린터 번호 (엔터 = 취소)'
@@ -259,6 +277,7 @@ function Invoke-InstallCardMenu {
         $path = New-InstallCard $name '(기록만 함)'
         if ($path -and -not $NoOpen) { Start-Process $path }
     } elseif ($a -eq '2') { Find-InstallRecords }
+    elseif ($a -eq '3') { Invoke-PrinterHistory }
 }
 
 # ================================================================ 2. 여러 PC에 같은 프린터 (설정 저장 / 불러와서 설치)
@@ -449,4 +468,154 @@ function Invoke-PrinterProfileMenu {
     $col = if ($bad) { 'Yellow' } else { 'Green' }
     Write-Host ''
     Write-Host (' 결과: 설치 {0}대, 이미 있음 {1}대, 실패 {2}대' -f $ok.Count, $skip, $bad) -ForegroundColor $col
+}
+
+# ================================================================ 3. 소모품·인쇄 매수 방문 이력
+# 같은 프린터 = 시리얼 > MAC > IP 순으로 같으면
+function Get-RecordKey($r) {
+    if ($r.Serial) { return 'S:' + [string]$r.Serial }
+    if ($r.Mac) { return 'M:' + [string]$r.Mac }
+    return 'I:' + [string]$r.Ip
+}
+
+# 소모품 목록 → "S|이름|%;W|이름|%" (S = 줄어드는 소모품, W = 차오르는 폐토너·폐잉크 통)
+function ConvertTo-SupplyText($supplies) {
+    $parts = @($supplies | Where-Object { $null -ne $_.Percent } | ForEach-Object {
+        $kind = if (([string]$_.Text) -like '*찼음*') { 'W' } else { 'S' }
+        '{0}|{1}|{2}' -f $kind, (([string]$_.Name) -replace '[|;\t\r\n]', ' '), [int]$_.Percent
+    })
+    return ($parts -join ';')
+}
+
+function New-UsagePoint($date, [string]$pages, [string]$sup, [string]$label) {
+    $list = New-Object System.Collections.ArrayList
+    foreach ($s in ([string]$sup).Split(';')) {
+        $f = $s.Split('|')
+        if ($f.Count -eq 3 -and $f[2] -match '^-?\d+$') { [void]$list.Add((New-Obj @{ Waste = ($f[0] -eq 'W'); Name = $f[1]; Pct = [int]$f[2] })) }
+    }
+    New-Obj @{ Date = $date; Pages = $(if ($pages -match '^\d+$') { [double]$pages } else { $null }); Supplies = @($list); Label = $label }
+}
+
+function ConvertTo-UsagePoint($r) {
+    $d = $null
+    try { $d = [datetime]::ParseExact([string]$r.Date, 'yyyy-MM-dd HH:mm', $null) } catch { }
+    return (New-UsagePoint $d ([string]$r.Pages) ([string]$r.Supplies) '')
+}
+
+function Get-UsageStats($points) {
+    $pts = @($points | Where-Object { $_.Date } | Sort-Object Date)
+    $rows = New-Object System.Collections.ArrayList
+    $prev = $null
+    foreach ($p in $pts) {
+        $inc = ''; $span = ''; $avg = ''
+        if ($prev -and $null -ne $p.Pages -and $null -ne $prev.Pages) {
+            $days = ($p.Date - $prev.Date).TotalDays
+            $d = $p.Pages - $prev.Pages
+            $inc = '{0:N0}' -f $d
+            $span = '{0:N0}일' -f $days
+            if ($days -ge 1 -and $d -ge 0) { $avg = '{0:N0}장' -f ($d / $days) }
+        }
+        $label = if ($p.Label) { " ($($p.Label))" } else { '' }
+        [void]$rows.Add((New-Obj @{ Date = $p.Date.ToString('yyyy-MM-dd') + $label; Pages = $(if ($null -ne $p.Pages) { '{0:N0}' -f $p.Pages } else { '' }); Inc = $inc; Span = $span; Avg = $avg }))
+        $prev = $p
+    }
+
+    $perDay = $null
+    $wp = @($pts | Where-Object { $null -ne $_.Pages })
+    if ($wp.Count -ge 2) {
+        $days = ($wp[$wp.Count - 1].Date - $wp[0].Date).TotalDays
+        $d = $wp[$wp.Count - 1].Pages - $wp[0].Pages
+        if ($days -ge 1 -and $d -ge 0) { $perDay = $d / $days }
+    }
+
+    # 소모품: 마지막 값에서 거꾸로 가며 "교체 전"까지의 변화로 하루 사용량과 교체 시기 계산
+    $lines = New-Object System.Collections.ArrayList
+    if ($pts.Count) {
+        $last = $pts[$pts.Count - 1]
+        foreach ($s in @($last.Supplies)) {
+            $start = $s; $startDate = $last.Date
+            for ($i = $pts.Count - 2; $i -ge 0; $i--) {
+                $o = @($pts[$i].Supplies | Where-Object { $_.Name -eq $s.Name })
+                if ($o.Count -eq 0) { break }
+                $o = $o[0]
+                if ($s.Waste) { if ($o.Pct -gt $start.Pct) { break } } elseif ($o.Pct -lt $start.Pct) { break }
+                $start = $o; $startDate = $pts[$i].Date
+            }
+            $days = ($last.Date - $startDate).TotalDays
+            $nowText = if ($s.Waste) { '{0}% 찼음' -f $s.Pct } else { '{0}%' -f $s.Pct }
+            $lv = ''
+            if ($days -lt 1) { $txt = '{0}: 지금 {1} (비교할 지난 값이 없거나 그 사이 교체됨)' -f $s.Name, $nowText }
+            else {
+                $used = if ($s.Waste) { $s.Pct - $start.Pct } else { $start.Pct - $s.Pct }
+                if ($used -le 0) { $txt = '{0}: 지금 {1} - {2:N0}일 동안 변화 없음' -f $s.Name, $nowText, $days }
+                else {
+                    $rate = $used / $days
+                    $left = if ($s.Waste) { (100 - $s.Pct) / $rate } else { $s.Pct / $rate }
+                    $when = $last.Date.AddDays($left).ToString('yyyy-MM-dd')
+                    $verb = if ($s.Waste) { '참' } else { '사용' }
+                    $act = if ($s.Waste) { '통 교체' } else { '교체' }
+                    $txt = '{0}: 지금 {1}, 하루 약 {2:N1}% {3} → 약 {4:N0}일 뒤({5}쯤) {6} 예상' -f $s.Name, $nowText, $rate, $verb, $left, $when, $act
+                    if ($left -le 14) { $lv = 'bad' } elseif ($left -le 45) { $lv = 'warn' }
+                }
+            }
+            [void]$lines.Add((New-Obj @{ Text = $txt; Level = $lv }))
+        }
+    }
+    New-Obj @{ Rows = @($rows); PerDay = $perDay; Supplies = @($lines) }
+}
+
+function Invoke-PrinterHistory {
+    $all = @(Get-InstallRecords | Where-Object { $_.Pages -or $_.Supplies })
+    if ($all.Count -eq 0) {
+        Write-Host '  비교할 기록이 없습니다. 설치 기록 카드를 만들 때 프린터가 알려 준 매수·잔량이 쌓입니다.' -ForegroundColor Yellow
+        Write-Host '  (네트워크 프린터이고 SNMP가 켜져 있어야 합니다. 방문할 때마다 4-8 → 1번으로 카드를 남기세요.)' -ForegroundColor DarkGray
+        return
+    }
+    $keys = New-Object System.Collections.ArrayList; $map = @{}
+    foreach ($r in $all) {
+        $k = Get-RecordKey $r
+        if (-not $map.ContainsKey($k)) { $map[$k] = New-Object System.Collections.ArrayList; [void]$keys.Add($k) }
+        [void]$map[$k].Add($r)
+    }
+    for ($i = 0; $i -lt $keys.Count; $i++) {
+        $rs = @($map[$keys[$i]]); $l = $rs[$rs.Count - 1]
+        $m = if ($l.Model) { $l.Model } else { $l.Name }
+        Write-Host ('  {0}. {1}  {2}  IP {3}' -f ($i + 1), $m, $l.Company, $l.Ip) -ForegroundColor White
+        Write-Host ('      기록 {0}건, 마지막 {1}' -f $rs.Count, $l.Date) -ForegroundColor DarkGray
+    }
+    $a = ([string](Read-Host '  볼 프린터 번호 (엔터 = 취소)')).Trim()
+    if ($a -notmatch '^\d+$' -or [int]$a -lt 1 -or [int]$a -gt $keys.Count) { Write-Host '  취소했습니다.'; return }
+    $rs = @($map[$keys[[int]$a - 1]])
+    $l = $rs[$rs.Count - 1]
+    $pts = New-Object System.Collections.ArrayList
+    foreach ($r in $rs) { [void]$pts.Add((ConvertTo-UsagePoint $r)) }
+
+    if ($l.Ip) {
+        Write-Host "  지금 값을 읽는 중 ($($l.Ip))..." -ForegroundColor DarkGray
+        $snmp = Get-PrinterSnmpInfo $l.Ip
+        if ($snmp -and (-not $l.Serial -or [string]$snmp.Serial -eq [string]$l.Serial)) {
+            $pr = if ($null -ne $snmp.Pages) { [string][long]$snmp.Pages } else { '' }
+            [void]$pts.Add((New-UsagePoint (Get-Date) $pr (ConvertTo-SupplyText $snmp.Supplies) '지금'))
+        } elseif ($snmp) { Write-Host '  이 IP에 다른 프린터가 있습니다 (시리얼이 다름). 지금 값은 빼고 비교합니다.' -ForegroundColor Yellow }
+        else { Write-Host '  지금 값을 읽지 못했습니다 (프린터가 꺼졌거나 다른 네트워크). 기록만으로 비교합니다.' -ForegroundColor DarkGray }
+    }
+    if ($pts.Count -lt 2) { Write-Host '  비교하려면 값이 2번 이상 필요합니다. 다음 방문 때 같은 프린터로 기록 카드를 만들면 비교됩니다.' -ForegroundColor Yellow; return }
+
+    $st = Get-UsageStats @($pts)
+    Write-Host ''
+    Write-Host ("  {0}  ({1}, 시리얼 {2})" -f $(if ($l.Model) { $l.Model } else { $l.Name }), $l.Company, $l.Serial) -ForegroundColor White
+    foreach ($row in $st.Rows) {
+        $extra = if ($row.Inc) { "  +$($row.Inc)장 / $($row.Span)" + $(if ($row.Avg) { " (하루 $($row.Avg))" } else { '' }) } else { '' }
+        Write-Host ('   {0,-18} 총 {1}{2}' -f $row.Date, $row.Pages, $extra)
+    }
+    if ($null -ne $st.PerDay) { Write-Host ('  → 하루 평균 약 {0:N0}장, 한 달(30일) 약 {1:N0}장' -f $st.PerDay, ($st.PerDay * 30)) -ForegroundColor Cyan }
+    if (@($st.Supplies).Count) {
+        Write-Host '  소모품:' -ForegroundColor White
+        foreach ($s in $st.Supplies) {
+            $c = switch ($s.Level) { 'bad' { 'Red' } 'warn' { 'Yellow' } default { 'Gray' } }
+            Write-Host "   - $($s.Text)" -ForegroundColor $c
+        }
+        Write-Host '  ※ 잔량은 프린터가 알려 주는 값으로 계산한 예상입니다. 무한잉크(잉크탱크) 프린터는 맞지 않을 수 있습니다.' -ForegroundColor DarkGray
+    }
+    Write-WorkLog "소모품·매수 이력 확인: $($l.Model) ($($l.Ip))"
 }
