@@ -379,8 +379,13 @@ function Invoke-PrinterFinder {
     Write-Host ''
     Write-Host " 프린터 현황 저장: $path" -ForegroundColor Green
     Write-WorkLog "네트워크 프린터 찾기: $($list.Count)대 ($(Join-Names $list 'IP'))"
-    $ans = Read-Host ' 설치할 프린터 번호 (엔터 = 끝내기, H = 현황 보고서 열기)'
+    $ans = Read-Host ' 설치할 프린터 번호 (엔터 = 끝내기, H = 현황 보고서 열기, W번호 = 웹 관리 페이지 예: W1)'
     if ($ans -match '^\s*[Hhㅗ]\s*$') { Start-Process $path; return }
+    if ($ans -match '^\s*[Wwㅈ]\s*(\d+)\s*$' -and [int]$Matches[1] -ge 1 -and [int]$Matches[1] -le $list.Count) {
+        $sel = $list[[int]$Matches[1] - 1]
+        Open-PrinterWebPage $sel.IP $sel.Model
+        return
+    }
     if ($ans -match '^\d+$' -and [int]$ans -ge 1 -and [int]$ans -le $list.Count) {
         $sel = $list[[int]$ans - 1]
         Invoke-PrinterInstall -Ip $sel.IP -Model $sel.Model
@@ -550,39 +555,8 @@ function Select-FromList($items, [string]$prompt) {
     return $null
 }
 
-function Invoke-PrinterInstall([string]$Ip, [string]$Model) {
-    if (-not (Test-Admin)) { Write-Host ' 관리자 권한이 필요합니다.' -ForegroundColor Red; return }
-    Write-Host ''
-    Write-Host ' ===== 프린터 설치 마법사 =====' -ForegroundColor White
-    Write-Host ' (네트워크 프린터를 IP로 설치합니다. USB 프린터는 케이블을 꽂으면 Windows가 자동으로 잡거나, 아래 "Windows 프린터 추가 창"을 쓰세요.)' -ForegroundColor DarkGray
-
-    # 1. IP
-    if (-not $Ip) {
-        $Ip = (Read-Host ' 1) 프린터 IP (예: 192.168.0.50, W = Windows 프린터 추가 창 열기)').Trim()
-        if ($Ip -match '^[Wwㅈ]$') { Start-Process rundll32.exe 'printui.dll,PrintUIEntry /il'; return }
-    } else { Write-Host " 1) 프린터 IP: $Ip" }
-    if ($Ip -notmatch '^\d{1,3}(\.\d{1,3}){3}$') { Write-Host ' IP 형식이 아닙니다.' -ForegroundColor Red; return }
-
-    Write-Host '    연결 확인 중...' -ForegroundColor DarkGray
-    $open = Find-OpenPorts @($Ip) @(9100, 515, 631) 1500 10
-    $ports = if ($open.ContainsKey($Ip)) { @($open[$Ip]) } else { @() }
-    $useLpr = $false
-    if ($ports -contains 9100) { Write-Host '    RAW(9100) 포트로 연결합니다.' -ForegroundColor Green }
-    elseif ($ports -contains 515) { Write-Host '    LPR(515) 포트로 연결합니다.' -ForegroundColor Green; $useLpr = $true }
-    elseif ($ports.Count -gt 0) {
-        Write-Host '    이 프린터는 IPP(631)만 열려 있습니다. Windows 프린터 추가 창에서 "IP 주소로 추가"를 쓰세요.' -ForegroundColor Yellow
-        Start-Process rundll32.exe 'printui.dll,PrintUIEntry /il'; return
-    } else {
-        $ping = Test-Ping $Ip
-        Write-Host ("    프린터가 응답하지 않습니다 (ping: {0}). 전원·케이블·IP를 확인하세요." -f $(if ($ping) { '응답함' } else { '응답 없음' })) -ForegroundColor Yellow
-        if (-not (Test-Yes (Read-Host '    그래도 RAW(9100)로 설치를 계속할까요? (Y/N)'))) { return }
-    }
-    if (-not $Model) {
-        $snmp = Get-PrinterSnmpInfo $Ip
-        if ($snmp -and $snmp.Model) { $Model = $snmp.Model; Write-Host "    프린터 모델: $Model" -ForegroundColor Green }
-    }
-
-    # 2. 드라이버
+# 드라이버 고르기 (설치 마법사, USB 프린터 설치 공통). 취소하면 $null
+function Select-InstallDriver([string]$Model) {
     Write-Host ''
     Write-Host ' 2) 드라이버 선택' -ForegroundColor White
     Write-Host '    1. USB "드라이버" 폴더에서 찾기 (제조사 드라이버, 권장)'
@@ -614,6 +588,45 @@ function Invoke-PrinterInstall([string]$Ip, [string]$Model) {
     } elseif ($how -eq '3') {
         Start-Process rundll32.exe 'printui.dll,PrintUIEntry /il'; return
     } else { Write-Host '    취소했습니다.'; return }
+    return $driver
+}
+
+function Invoke-PrinterInstall([string]$Ip, [string]$Model) {
+    if (-not (Test-Admin)) { Write-Host ' 관리자 권한이 필요합니다.' -ForegroundColor Red; return }
+    Write-Host ''
+    Write-Host ' ===== 프린터 설치 마법사 =====' -ForegroundColor White
+    Write-Host ' (네트워크 프린터를 IP로 설치합니다. USB 프린터는 케이블을 꽂으면 Windows가 자동으로 잡거나, 아래 "Windows 프린터 추가 창"을 쓰세요.)' -ForegroundColor DarkGray
+
+    # 1. IP
+    if (-not $Ip) {
+        $Ip = (Read-Host ' 1) 프린터 IP (예: 192.168.0.50, U = USB 프린터, W = Windows 프린터 추가 창 열기)').Trim()
+        if ($Ip -match '^[Uuㅕ]$') { Invoke-UsbPrinterInstall; return }
+        if ($Ip -match '^[Wwㅈ]$') { Start-Process rundll32.exe 'printui.dll,PrintUIEntry /il'; return }
+    } else { Write-Host " 1) 프린터 IP: $Ip" }
+    if ($Ip -notmatch '^\d{1,3}(\.\d{1,3}){3}$') { Write-Host ' IP 형식이 아닙니다.' -ForegroundColor Red; return }
+
+    Write-Host '    연결 확인 중...' -ForegroundColor DarkGray
+    $open = Find-OpenPorts @($Ip) @(9100, 515, 631) 1500 10
+    $ports = if ($open.ContainsKey($Ip)) { @($open[$Ip]) } else { @() }
+    $useLpr = $false
+    if ($ports -contains 9100) { Write-Host '    RAW(9100) 포트로 연결합니다.' -ForegroundColor Green }
+    elseif ($ports -contains 515) { Write-Host '    LPR(515) 포트로 연결합니다.' -ForegroundColor Green; $useLpr = $true }
+    elseif ($ports.Count -gt 0) {
+        Write-Host '    이 프린터는 IPP(631)만 열려 있습니다. Windows 프린터 추가 창에서 "IP 주소로 추가"를 쓰세요.' -ForegroundColor Yellow
+        Start-Process rundll32.exe 'printui.dll,PrintUIEntry /il'; return
+    } else {
+        $ping = Test-Ping $Ip
+        Write-Host ("    프린터가 응답하지 않습니다 (ping: {0}). 전원·케이블·IP를 확인하세요." -f $(if ($ping) { '응답함' } else { '응답 없음' })) -ForegroundColor Yellow
+        if (-not (Test-Yes (Read-Host '    그래도 RAW(9100)로 설치를 계속할까요? (Y/N)'))) { return }
+    }
+    if (-not $Model) {
+        $snmp = Get-PrinterSnmpInfo $Ip
+        if ($snmp -and $snmp.Model) { $Model = $snmp.Model; Write-Host "    프린터 모델: $Model" -ForegroundColor Green }
+    }
+
+    # 2. 드라이버
+    $driver = Select-InstallDriver $Model
+    if (-not $driver) { return }
 
     # 3. 이름
     $defName = Get-UniquePrinterName $driver

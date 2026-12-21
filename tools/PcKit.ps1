@@ -25,7 +25,7 @@ $DataRoot  = $DataRoot.TrimEnd('\')                   # "E:\" → "E:" (명령�
 $ReportDir = Join-Path $DataRoot '보고서'
 $LogDir    = Join-Path $DataRoot '기록'
 
-foreach ($lib in 'Compat', 'Common', 'SystemInfo', 'Performance', 'Health', 'Security', 'Snmp', 'Printer', 'Customer', 'PrinterRecord', 'ScanFolder', 'Optimize', 'Report') {
+foreach ($lib in 'Compat', 'Common', 'SystemInfo', 'Performance', 'Health', 'Security', 'Snmp', 'Printer', 'Customer', 'PrinterRecord', 'ScanFolder', 'PrinterTools', 'Optimize', 'Report') {
     . (Join-Path $KitDir "lib\$lib.ps1")
 }
 
@@ -125,17 +125,19 @@ $MainMenu = @(
         (New-MenuItem '시스템 파일 검사·복구 (15~40분)' 'Invoke-SystemFileCheck'),
         (New-MenuItem 'Windows 업데이트 찌꺼기 정리' 'Invoke-ComponentCleanup'),
         (New-MenuItem '최적화 되돌리기' 'Invoke-OptimizeUndo')) }),
-    (New-Obj @{ Title = '프린터';             Hint = '자동 진단 · 테스트 인쇄 · 설치 · 여러 PC 설치 · 기록 카드';    Action = ''; Items = @(
+    (New-Obj @{ Title = '프린터';             Hint = '진단 · 설치 · 여러 PC · 기록 카드 · 스캔 폴더 · 공유 · 정리';    Action = ''; Items = @(
         (New-MenuItem '인쇄 문제 자동 진단 ("인쇄가 안 돼요")' 'Invoke-PrintDiagnosis'),
         (New-MenuItem '테스트 페이지 인쇄 (결과 확인)' 'Invoke-TestPrint'),
-        (New-MenuItem '네트워크 프린터 찾기 (모델·잔량)' 'Invoke-PrinterFinder'),
-        (New-MenuItem '프린터 설치 마법사 (IP + 드라이버)' 'Invoke-PrinterInstall'),
+        (New-MenuItem '네트워크 프린터 찾기 (모델·잔량·웹 관리 페이지)' 'Invoke-PrinterFinder'),
+        (New-MenuItem '프린터 설치 마법사 (IP / USB + 드라이버)' 'Invoke-PrinterInstall'),
         (New-MenuItem '저장된 설정으로 설치 (여러 PC에 같은 프린터)' 'Invoke-PrinterProfileMenu'),
         (New-MenuItem '연결 방식 바꾸기 (WSD → 고정 IP)' 'Invoke-PrinterPortChange'),
         (New-MenuItem '인쇄 막힘 해결 (스풀러 재시작 + 대기열 비우기)' 'Repair-Spooler'),
         (New-MenuItem '설치 기록 카드 (만들기 / 지난 기록 찾기)' 'Invoke-InstallCardMenu'),
         (New-MenuItem 'Windows 프린터 설정 열기' 'Open-PrinterSettings'),
-        (New-MenuItem '스캔 폴더 설정 (복합기 → PC로 스캔)' 'Invoke-ScanFolderSetup')) }),
+        (New-MenuItem '스캔 폴더 설정 (복합기 → PC로 스캔)' 'Invoke-ScanFolderSetup'),
+        (New-MenuItem '프린터 공유 (공유하기 / 공유 프린터 연결)' 'Invoke-PrinterShareMenu'),
+        (New-MenuItem '안 쓰는 프린터·드라이버·포트 정리' 'Invoke-PrinterCleanup')) }),
     (New-Obj @{ Title = '고객';               Hint = '고객 정보 · 작업 확인서';                              Action = ''; Items = @(
         (New-MenuItem '고객 정보 입력' 'Set-CustomerInfo'),
         (New-MenuItem '고객용 작업 확인서 만들기 (인쇄 / PDF)' 'New-CustomerReport')) }),
