@@ -1,6 +1,6 @@
 ﻿#requires -version 2.0
 <#
-  PC 점검 도우미 v4.0  (Windows XP ~ 11, 32/64비트, PowerShell 2.0 이상)
+  PC 점검 도우미 v5.0  (Windows XP ~ 11, 32/64비트, PowerShell 2.0 이상)
   - USB: "시작.bat"을 더블클릭 → 보고서와 기록은 USB에 저장
   - 인터넷: 명령어 한 줄(run.ps1) → 보고서와 기록은 고객 PC 바탕화면의 "PC점검도우미" 폴더에 저장
 #>
@@ -14,7 +14,7 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
-$KitVersion     = '4.0'
+$KitVersion     = '5.0'
 $OldDriverYears = 2
 
 $ScriptPath = $MyInvocation.MyCommand.Path
@@ -25,7 +25,7 @@ $DataRoot  = $DataRoot.TrimEnd('\')                   # "E:\" → "E:" (명령�
 $ReportDir = Join-Path $DataRoot '보고서'
 $LogDir    = Join-Path $DataRoot '기록'
 
-foreach ($lib in 'Compat', 'Common', 'SystemInfo', 'Performance', 'Health', 'Security', 'Snmp', 'Printer', 'Customer', 'PrinterRecord', 'ScanFolder', 'PrinterTools', 'Optimize', 'Report') {
+foreach ($lib in 'Compat', 'Common', 'SystemInfo', 'Performance', 'Health', 'Security', 'Snmp', 'Printer', 'Customer', 'PrinterRecord', 'ScanFolder', 'PrinterTools', 'NetworkDiag', 'Optimize', 'Report') {
     . (Join-Path $KitDir "lib\$lib.ps1")
 }
 
@@ -88,6 +88,7 @@ if (-not (Test-Admin) -and $os.IsVistaUp -and -not $NoElevate) {
 try { $Host.UI.RawUI.WindowTitle = "PC 점검 도우미 v$KitVersion" } catch { }
 
 Save-BeforeSnapshot
+Save-WorkStart
 
 function Show-Dashboard {
     $ram = Get-RamUsage; $drv = Get-SystemDriveInfo; $up = Get-UptimeInfo
@@ -133,14 +134,16 @@ $MainMenu = @(
         (New-MenuItem '저장된 설정으로 설치 (여러 PC에 같은 프린터)' 'Invoke-PrinterProfileMenu'),
         (New-MenuItem '연결 방식 바꾸기 (WSD → 고정 IP)' 'Invoke-PrinterPortChange'),
         (New-MenuItem '인쇄 막힘 해결 (스풀러 재시작 + 대기열 비우기)' 'Repair-Spooler'),
-        (New-MenuItem '설치 기록 카드 (만들기 / 지난 기록 찾기)' 'Invoke-InstallCardMenu'),
+        (New-MenuItem '설치 기록 카드 (만들기 / 지난 기록 / 방문 이력)' 'Invoke-InstallCardMenu'),
         (New-MenuItem 'Windows 프린터 설정 열기' 'Open-PrinterSettings'),
         (New-MenuItem '스캔 폴더 설정 (복합기 → PC로 스캔)' 'Invoke-ScanFolderSetup'),
         (New-MenuItem '프린터 공유 (공유하기 / 공유 프린터 연결)' 'Invoke-PrinterShareMenu'),
         (New-MenuItem '안 쓰는 프린터·드라이버·포트 정리' 'Invoke-PrinterCleanup')) }),
-    (New-Obj @{ Title = '고객';               Hint = '고객 정보 · 작업 확인서';                              Action = ''; Items = @(
+    (New-Obj @{ Title = '네트워크 진단';      Hint = '"인터넷이 안 돼요" - 원인 찾기 + 해결';                 Action = 'Invoke-NetworkDiagnosis'; Items = @() }),
+    (New-Obj @{ Title = '고객 · 업무 일지';   Hint = '고객 정보 · 작업 확인서 · 하루 작업 모아 보기';         Action = ''; Items = @(
         (New-MenuItem '고객 정보 입력' 'Set-CustomerInfo'),
-        (New-MenuItem '고객용 작업 확인서 만들기 (인쇄 / PDF)' 'New-CustomerReport')) }),
+        (New-MenuItem '고객용 작업 확인서 만들기 (인쇄 / PDF)' 'New-CustomerReport'),
+        (New-MenuItem '하루 작업 모아 보기 (업무 일지)' 'Invoke-DailySummary')) }),
     (New-Obj @{ Title = '복원 지점 만들기';   Hint = '정리 작업 전 권장';                                    Action = 'New-RestorePoint'; Items = @() }),
     (New-Obj @{ Title = '보고서 폴더 열기';   Hint = '';                                                     Action = 'Open-ReportFolder'; Items = @() })
 )
@@ -183,7 +186,7 @@ function Show-SubMenu([int]$catNo, $cat) {
         Show-Header
         Write-Host "  [$catNo. $($cat.Title)]" -ForegroundColor Cyan
         $items = @($cat.Items)
-        for ($i = 0; $i -lt $items.Count; $i++) { Write-Host ('    {0}. {1}' -f ($i + 1), $items[$i].Title) }
+        for ($i = 0; $i -lt $items.Count; $i++) { Write-Host ('   {0,2}. {1}' -f ($i + 1), $items[$i].Title) }
         Write-Host '    0. 처음 메뉴로' -ForegroundColor DarkGray
         Write-Host ''
         $c = ([string](Read-Host '  번호를 고르세요')).Trim()
