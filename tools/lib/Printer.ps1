@@ -1,117 +1,133 @@
-﻿# 프린터 관련 기능 (1차 버전에서 옮겨 옴)
+﻿# 프린터: 점검, 설치 마법사, 네트워크 프린터 찾기, 연결 방식 바꾸기, 인쇄 막힘 해결 (XP ~ 11)
+
+# ---------------------------------------------------------------- 공통
+function Get-WmiClassWithPrivileges([string]$name) {
+    $c = [wmiclass]$name
+    $c.PSBase.Scope.Options.EnablePrivileges = $true
+    return $c
+}
 
 function Convert-DriverVersion($v) {
     try {
-        $n = [uint64]$v
-        if ($n -eq 0) { return $null }
-        '{0}.{1}.{2}.{3}' -f (($n -shr 48) -band 0xFFFF), (($n -shr 32) -band 0xFFFF), (($n -shr 16) -band 0xFFFF), ($n -band 0xFFFF)
+        $d = [decimal][uint64]$v
+        if ($d -eq 0) { return $null }
+        $a = [math]::Floor($d / 281474976710656); $d = $d - $a * 281474976710656
+        $b = [math]::Floor($d / 4294967296);      $d = $d - $b * 4294967296
+        $c = [math]::Floor($d / 65536);           $e = $d - $c * 65536
+        return ('{0}.{1}.{2}.{3}' -f $a, $b, $c, $e)
     } catch { return $null }
 }
 
-# INF 파일의 "DriverVer=날짜,버전" 줄을 읽습니다.
+# INF 파일의 "DriverVer=날짜,버전"
 function Get-InfDriverVer([string]$infPath) {
     if (-not $infPath -or -not (Test-Path -LiteralPath $infPath)) { return $null }
-    $m = Select-String -LiteralPath $infPath -Pattern '^\s*DriverVer\s*=\s*([0-9/]+)\s*,\s*([0-9.]+)' -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $m) { return $null }
+    $text = Read-TextFile $infPath
+    if (-not $text) { return $null }
+    $m = [regex]::Match($text, '(?im)^\s*DriverVer\s*=\s*([0-9/]+)\s*,\s*([0-9.]+)')
+    if (-not $m.Success) { return $null }
     $date = $null
     try {
-        $date = [datetime]::ParseExact($m.Matches[0].Groups[1].Value, [string[]]@('MM/dd/yyyy', 'M/d/yyyy', 'MM/d/yyyy', 'M/dd/yyyy'),
+        $date = [datetime]::ParseExact($m.Groups[1].Value, [string[]]@('MM/dd/yyyy', 'M/d/yyyy', 'MM/d/yyyy', 'M/dd/yyyy'),
                 [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None)
     } catch { }
-    [pscustomobject]@{ Date = $date; Version = $m.Matches[0].Groups[2].Value }
+    return (New-Obj @{ Date = $date; Version = $m.Groups[2].Value })
 }
 
-function Get-PrinterData {
-    # 포트 이름 -> 프린터 IP
-    $ports = @{}
-    try {
-        Get-PrinterPort -ErrorAction Stop | ForEach-Object { if ($_.PrinterHostAddress) { $ports[$_.Name] = $_.PrinterHostAddress } }
-    } catch {
-        Get-CimInstance Win32_TCPIPPrinterPort -ErrorAction SilentlyContinue | ForEach-Object { $ports[$_.Name] = $_.HostAddress }
-    }
+function Get-PrinterPortMap {
+    $map = @{}
+    foreach ($p in (Get-Wmi Win32_TCPIPPrinterPort)) { $map[[string]$p.Name] = [string]$p.HostAddress }
+    return $map
+}
 
-    # 프린터별 대기 중인 문서 수
+function Get-PrinterType($p, [string]$addr) {
+    if ($p.Network -or ([string]$p.Name).StartsWith('\\')) { return '공유(서버)' }
+    if ($addr) { return '네트워크(IP)' }
+    $port = [string]$p.PortName
+    if ($port -like 'USB*' -or $port -like 'DOT4*') { return 'USB' }
+    if ($port -like 'WSD*') { return '네트워크(WSD)' }
+    if ($port -like 'LPT*') { return '병렬(LPT)' }
+    if ($port -match '^(PORTPROMPT:|nul:|FILE:|XPS|SHRFAX:|PDF)' -or ([string]$p.DriverName) -like 'Microsoft*') { return '가상/소프트웨어' }
+    return '기타'
+}
+
+# ---------------------------------------------------------------- 점검
+function Get-PrinterData {
+    $ports = Get-PrinterPortMap
     $jobs = @{}
-    Get-CimInstance Win32_PrintJob -ErrorAction SilentlyContinue | ForEach-Object {
-        $pn = ($_.Name -split ',')[0]
+    foreach ($j in (Get-Wmi Win32_PrintJob)) {
+        $pn = ([string]$j.Name).Split(',')[0]
         $jobs[$pn] = 1 + [int]$jobs[$pn]
     }
-
     $statusMap = @{ 1 = '기타'; 2 = '알 수 없음'; 3 = '대기'; 4 = '인쇄 중'; 5 = '예열 중'; 6 = '중지됨'; 7 = '오프라인' }
 
-    foreach ($p in Get-CimInstance Win32_Printer) {
+    foreach ($p in (Get-Wmi Win32_Printer)) {
         $addr = $null
-        if ($p.PortName -and $ports.ContainsKey($p.PortName)) { $addr = $ports[$p.PortName] }
-        if (-not $addr -and $p.PortName -match '(\d{1,3}(\.\d{1,3}){3})') { $addr = $Matches[1] }
+        $pname = [string]$p.PortName
+        if ($pname -and $ports.ContainsKey($pname)) { $addr = $ports[$pname] }
+        if (-not $addr -and $pname -match '(\d{1,3}(\.\d{1,3}){3})') { $addr = $Matches[1] }
+        $type = Get-PrinterType $p $addr
 
-        $type = if ($p.Network -or $p.Name -like '\\*') { '공유(서버)' }
-                elseif ($addr) { '네트워크(IP)' }
-                elseif ($p.PortName -like 'USB*' -or $p.PortName -like 'DOT4*') { 'USB' }
-                elseif ($p.PortName -like 'WSD*') { '네트워크(WSD)' }
-                elseif ($p.PortName -like 'LPT*') { '병렬(LPT)' }
-                elseif ($p.PortName -match '^(PORTPROMPT:|nul:|FILE:|XPS|SHRFAX:|PDF)' -or $p.DriverName -like 'Microsoft*') { '가상/소프트웨어' }
-                else { '기타' }
-
-        $status = if ($p.WorkOffline) { '오프라인(설정됨)' } elseif ($statusMap.ContainsKey([int]$p.PrinterStatus)) { $statusMap[[int]$p.PrinterStatus] } else { '알 수 없음' }
-
+        $st = [int]$p.PrinterStatus
+        $status = if ($p.WorkOffline) { '오프라인(설정됨)' } elseif ($statusMap.ContainsKey($st)) { $statusMap[$st] } else { '알 수 없음' }
         $ping = ''
-        if ($addr -and $type -eq '네트워크(IP)') {
-            $ping = if (Test-Ping $addr) { '응답함' } else { '응답 없음' }
-        }
-
-        $queued = [int]$jobs[$p.Name]
+        if ($addr -and $type -eq '네트워크(IP)') { $ping = if (Test-Ping $addr) { '응답함' } else { '응답 없음' } }
+        $queued = [int]$jobs[[string]$p.Name]
         $level = ''
-        if ($ping -eq '응답 없음' -or $p.WorkOffline -or [int]$p.PrinterStatus -in 6, 7) { $level = 'bad' }
-        elseif ($queued -gt 0) { $level = 'warn' }
+        if ($ping -eq '응답 없음' -or $p.WorkOffline -or $st -eq 6 -or $st -eq 7) { $level = 'bad' } elseif ($queued -gt 0) { $level = 'warn' }
 
-        [pscustomobject]@{
-            Name    = $p.Name
-            Default = if ($p.Default) { '★ 기본' } else { '' }
-            Status  = $status
-            Type    = $type
-            Port    = $p.PortName
-            Address = $addr
-            Ping    = $ping
-            Driver  = $p.DriverName
-            Queued  = $queued
-            _Level  = $level
+        New-Obj @{
+            Name = $p.Name; Default = if ($p.Default) { '★ 기본' } else { '' }; Status = $status; Type = $type
+            Port = $pname; Address = $addr; Ping = $ping; Driver = $p.DriverName; Queued = $queued; _Level = $level
         }
     }
 }
 
 function Get-DriverData($printers) {
-    $usedBy = @{}
-    $realUse = @{}   # 실제 프린터(가상 프린터 제외)가 쓰는 드라이버
-    foreach ($p in $printers) {
+    $usedBy = @{}; $realUse = @{}
+    foreach ($p in @($printers)) {
         if (-not $p.Driver) { continue }
-        if (-not $usedBy.ContainsKey($p.Driver)) { $usedBy[$p.Driver] = New-Object System.Collections.Generic.List[string] }
-        $usedBy[$p.Driver].Add($p.Name)
+        if (-not $usedBy.ContainsKey($p.Driver)) { $usedBy[$p.Driver] = New-Object System.Collections.ArrayList }
+        [void]$usedBy[$p.Driver].Add($p.Name)
         if ($p.Type -ne '가상/소프트웨어' -and $p.Driver -notmatch 'PDF|XPS|OneNote|Fax') { $realUse[$p.Driver] = $true }
     }
 
-    $raw = @()
-    try {
-        $raw = Get-PrinterDriver -ErrorAction Stop | ForEach-Object {
-            [pscustomobject]@{ Name = $_.Name; Maker = $_.Manufacturer; Env = $_.PrinterEnvironment; Major = $_.MajorVersion; Inf = $_.InfPath; Ver = (Convert-DriverVersion $_.DriverVersion) }
-        }
-    } catch {
-        $raw = Get-CimInstance Win32_PrinterDriver -ErrorAction SilentlyContinue | ForEach-Object {
-            $parts = $_.Name -split ','
-            [pscustomobject]@{ Name = $parts[0]; Maker = ''; Env = $parts[2]; Major = $parts[1]; Inf = $_.InfName; Ver = $null }
+    $raw = New-Object System.Collections.ArrayList
+    $done = $false
+    if ((Get-OsInfo).IsWin8Up) {
+        try {
+            foreach ($d in @(Get-PrinterDriver -ErrorAction Stop)) {
+                [void]$raw.Add((New-Obj @{ Name = $d.Name; Maker = $d.Manufacturer; Env = $d.PrinterEnvironment; Major = $d.MajorVersion; Inf = $d.InfPath; Ver = (Convert-DriverVersion $d.DriverVersion); File = $d.DriverPath }))
+            }
+            $done = $true
+        } catch { }
+    }
+    if (-not $done) {
+        foreach ($d in (Get-Wmi Win32_PrinterDriver)) {
+            $parts = ([string]$d.Name).Split(',')
+            $inf = [string]$d.InfName
+            if ($inf -and -not [IO.Path]::IsPathRooted($inf)) { $inf = Join-Path "$env:SystemRoot\inf" $inf }
+            [void]$raw.Add((New-Obj @{ Name = $parts[0]; Maker = ''; Env = $(if ($parts.Count -gt 2) { $parts[2] } else { '' }); Major = $(if ($parts.Count -gt 1) { $parts[1] } else { '' }); Inf = $inf; Ver = $null; File = $d.DriverPath }))
         }
     }
 
     $now = Get-Date
     foreach ($d in $raw) {
-        $inf  = Get-InfDriverVer $d.Inf
-        $ver  = if ($d.Ver) { $d.Ver } elseif ($inf) { $inf.Version } else { '' }
-        $date = if ($inf) { $inf.Date } else { $null }
-        $inbox = ($d.Inf -match '\\(ntprint|prnms\d*|printqueue)\.inf') -or ($d.Maker -match '^Microsoft')
-
+        $inf = Get-InfDriverVer $d.Inf
+        $ver = if ($d.Ver) { $d.Ver } elseif ($inf) { $inf.Version } else { '' }
+        $date = $null; $dateNote = ''
+        if ($inf -and $inf.Date) { $date = $inf.Date }
+        elseif ($d.File -and (Test-Path -LiteralPath $d.File)) {
+            $date = (Get-Item -LiteralPath $d.File).LastWriteTime; $dateNote = ' (파일 날짜)'
+            if (-not $ver) { try { $ver = (Get-Item -LiteralPath $d.File).VersionInfo.FileVersion } catch { } }
+        }
+        $maker = [string]$d.Maker
+        $isMs = ($maker -match '^Microsoft') -or ($d.Name -match '^Microsoft ')
+        $inbox = ($d.Inf -match '\\(ntprint|prnms\d*|printqueue)\.inf$') -or $isMs
         $isReal = $realUse.ContainsKey($d.Name)
+
         $judge = ''; $level = ''
-        if ($d.Maker -match '^Microsoft' -and $isReal) { $judge = 'Windows 범용 드라이버 사용 중 (제조사 드라이버 권장: 스캔·잉크 잔량 등 기능 제한)'; $level = 'warn' }
-        elseif ($d.Maker -match '^Microsoft') { $judge = 'Windows 기본 드라이버' }
+        if ($isMs -and $isReal) { $judge = 'Windows 범용 드라이버 사용 중 (제조사 드라이버 권장: 스캔·잉크 잔량 등 기능 제한)'; $level = 'warn' }
+        elseif ($isMs) { $judge = 'Windows 기본 드라이버' }
         elseif ($inbox) { $judge = 'Windows 내장 드라이버 (제조사 드라이버 권장)'; if ($isReal) { $level = 'warn' } }
         elseif (-not $date) { $judge = '날짜 확인 불가'; if ($isReal) { $level = 'warn' } }
         else {
@@ -119,30 +135,25 @@ function Get-DriverData($printers) {
             if ($years -ge $OldDriverYears) { $judge = "오래됨 ($years 년 전) - 제조사 사이트 확인"; $level = 'bad' }
             else { $judge = "양호 ($years 년 전)"; $level = 'ok' }
         }
-
-        $users = if ($usedBy.ContainsKey($d.Name)) { $usedBy[$d.Name] -join ', ' } else { '(사용 안 함)' }
-
-        [pscustomobject]@{
-            Name   = $d.Name
-            Maker  = $d.Maker
-            Ver    = $ver
-            Date   = if ($date) { $date.ToString('yyyy-MM-dd') } else { '' }
-            Kind   = "Type $($d.Major) / $($d.Env)"
-            UsedBy = $users
-            Judge  = $judge
-            _Level = $level
+        New-Obj @{
+            Name = $d.Name; Maker = $maker; Ver = $ver
+            Date = if ($date) { $date.ToString('yyyy-MM-dd') + $dateNote } else { '' }
+            Kind = "Type $($d.Major) / $($d.Env)"
+            UsedBy = if ($usedBy.ContainsKey($d.Name)) { @($usedBy[$d.Name]) -join ', ' } else { '(사용 안 함)' }
+            Judge = $judge; _Level = $level
         }
     }
 }
 
 function Get-SpoolerInfo {
-    $svc = Get-Service Spooler -ErrorAction SilentlyContinue
+    $svc = Get-Wmi Win32_Service "Name='Spooler'" | Select-Object -First 1
     $spool = Join-Path $env:SystemRoot 'System32\spool\PRINTERS'
     $files = $null
-    try { $files = @(Get-ChildItem -LiteralPath $spool -File -ErrorAction Stop).Count } catch { }
-    [pscustomobject]@{
-        Status    = if ($svc) { [string]$svc.Status } else { '없음' }
-        StartType = if ($svc) { [string]$svc.StartType } else { '' }
+    if (Test-Admin) { $files = @(Get-FileItems $spool).Count }
+    New-Obj @{
+        Status = if ($svc) { [string]$svc.State } else { '없음' }
+        StartType = if ($svc) { [string]$svc.StartMode } else { '' }
+        Running = ($svc -and $svc.State -eq 'Running')
         SpoolFiles = $files
     }
 }
@@ -154,35 +165,36 @@ function Get-ProblemDevices {
         22 = '사용 안 함으로 설정됨'; 24 = '장치가 없거나 정상 작동 안 함'; 28 = '드라이버가 설치되지 않음'
         31 = '드라이버를 불러올 수 없음'; 39 = '드라이버 손상 또는 누락'; 43 = '장치가 문제를 보고해 중지됨'; 52 = '드라이버 서명 확인 실패'
     }
-    Get-CimInstance Win32_PnPEntity -Filter 'ConfigManagerErrorCode <> 0' -ErrorAction SilentlyContinue |
-        Where-Object { $_.ConfigManagerErrorCode -ne 45 } | ForEach-Object {
-            $c = [int]$_.ConfigManagerErrorCode
-            $isPrint = ($_.PNPClass -match 'Print|USB') -or ($_.Name -match 'print|프린터|복합기|scan|스캐너|MFP')
-            [pscustomobject]@{
-                Name   = if ($_.Name) { $_.Name } else { $_.DeviceID }
-                Class  = $_.PNPClass
-                Code   = $c
-                Reason = if ($codes.ContainsKey($c)) { $codes[$c] } else { "오류 코드 $c" }
-                _Level = if ($c -eq 22) { 'warn' } elseif ($isPrint) { 'bad' } else { 'warn' }
-            }
-        }
-}
-
-# Windows Update에 설치 안 된 드라이버 업데이트가 있는지 확인 (최대 2분)
-function Get-WUDriverUpdates {
-    $job = Start-Job -ScriptBlock {
-        $session  = New-Object -ComObject Microsoft.Update.Session
-        $searcher = $session.CreateUpdateSearcher()
-        $result   = $searcher.Search("IsInstalled=0 and Type='Driver'")
-        foreach ($u in $result.Updates) {
-            [pscustomobject]@{
-                Title = $u.Title; Maker = $u.DriverManufacturer; Class = $u.DriverClass
-                Date  = if ($u.DriverVerDate) { ([datetime]$u.DriverVerDate).ToString('yyyy-MM-dd') } else { '' }
-            }
+    foreach ($d in (Get-Wmi Win32_PnPEntity 'ConfigManagerErrorCode <> 0')) {
+        $c = [int]$d.ConfigManagerErrorCode
+        if ($c -eq 45) { continue }
+        $cls = [string]$d.PNPClass
+        if (-not $cls) { $cls = [string]$d.Service }
+        $isPrint = ($cls -match 'Print|USB') -or ([string]$d.Name -match 'print|프린터|복합기|scan|스캐너|MFP')
+        New-Obj @{
+            Name = if ($d.Name) { $d.Name } else { $d.DeviceID }; Class = $cls; Code = $c
+            Reason = if ($codes.ContainsKey($c)) { $codes[$c] } else { "오류 코드 $c" }
+            _Level = if ($c -eq 22) { 'warn' } elseif ($isPrint) { 'bad' } else { 'warn' }
         }
     }
+}
+
+# Windows Update에 설치 안 된 드라이버 업데이트 (최대 2분)
+function Get-WUDriverUpdates {
+    $out = New-Obj @{ Checked = $true; Ok = $false; Items = @(); Message = '' }
+    try {
+        $job = Start-Job -ScriptBlock {
+            $session  = New-Object -ComObject Microsoft.Update.Session
+            $searcher = $session.CreateUpdateSearcher()
+            $result   = $searcher.Search("IsInstalled=0 and Type='Driver'")
+            foreach ($u in $result.Updates) {
+                $date = ''
+                try { if ($u.DriverVerDate) { $date = ([datetime]$u.DriverVerDate).ToString('yyyy-MM-dd') } } catch { }
+                New-Object PSObject -Property @{ Title = $u.Title; Maker = $u.DriverManufacturer; Class = $u.DriverClass; Date = $date }
+            }
+        }
+    } catch { $out.Message = "확인 실패: $($_.Exception.Message)"; return $out }
     $done = Wait-Job $job -Timeout 120
-    $out = [pscustomobject]@{ Checked = $true; Ok = $false; Items = @(); Message = '' }
     if (-not $done) {
         Stop-Job $job
         $out.Message = '시간 초과 (2분). 인터넷 연결이나 Windows Update 상태를 확인하세요.'
@@ -201,35 +213,31 @@ function Get-WUDriverUpdates {
 
 # ---------------------------------------------------------------- 인쇄 막힘 해결
 function Repair-Spooler {
-    if (-not (Test-Admin)) { Write-Host ' 관리자 권한이 필요합니다. 시작.bat을 다시 실행해서 권한을 허용하세요.' -ForegroundColor Red; return }
-
-    $svc   = Get-Service Spooler
+    if (-not (Test-Admin)) { Write-Host ' 관리자 권한이 필요합니다. 프로그램을 다시 실행해서 권한을 허용하세요.' -ForegroundColor Red; return }
+    $info  = Get-SpoolerInfo
     $spool = Join-Path $env:SystemRoot 'System32\spool\PRINTERS'
-    $files = @(Get-ChildItem -LiteralPath $spool -File -ErrorAction SilentlyContinue)
+    $files = @(Get-FileItems $spool)
 
     Write-Host ''
-    Write-Host " 스풀러 상태: $($svc.Status) / 시작 유형: $($svc.StartType)"
+    Write-Host " 스풀러 상태: $($info.Status) / 시작 유형: $($info.StartType)"
     Write-Host " 대기 중인 인쇄 파일: $($files.Count)개"
     Write-Host ' 주의: 대기 중인 인쇄물은 모두 삭제됩니다. 고객에게 먼저 알려 주세요.' -ForegroundColor Yellow
-    if (-not (Test-Yes (Read-Host ' 스풀러를 재시작하고 대기열을 비울까요? (Y/N)')) ) { Write-Host ' 취소했습니다.'; return }
+    if (-not (Test-Yes (Read-Host ' 스풀러를 재시작하고 대기열을 비울까요? (Y/N)'))) { Write-Host ' 취소했습니다.'; return }
 
-    if ([string]$svc.StartType -eq 'Disabled') {
+    if ($info.StartType -eq 'Disabled') {
         Write-Host ' 스풀러가 "사용 안 함"으로 설정되어 있습니다.' -ForegroundColor Yellow
-        if (Test-Yes (Read-Host ' 자동 시작으로 바꿀까요? (Y/N)')) { Set-Service Spooler -StartupType Automatic; Write-Host ' 자동 시작으로 바꿨습니다.' }
+        if (Test-Yes (Read-Host ' 자동 시작으로 바꿀까요? (Y/N)')) { Set-Service Spooler -StartupType Automatic; Write-WorkLog '스풀러 시작 유형: 자동으로 변경'; Write-Host ' 자동 시작으로 바꿨습니다.' }
         else { Write-Host ' 시작 유형을 바꾸지 않으면 스풀러를 켤 수 없습니다. 중단합니다.'; return }
     }
-
     try {
         Write-Host ' 스풀러 중지 중...'
         Stop-Service Spooler -Force -ErrorAction Stop
         (Get-Service Spooler).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(20))
-
-        $files = @(Get-ChildItem -LiteralPath $spool -File -ErrorAction SilentlyContinue)
-        $files | Remove-Item -Force -ErrorAction SilentlyContinue
-        $left = @(Get-ChildItem -LiteralPath $spool -File -ErrorAction SilentlyContinue).Count
+        $files = @(Get-FileItems $spool)
+        foreach ($f in $files) { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue }
+        $left = @(Get-FileItems $spool).Count
         Write-Host " 대기 파일 $($files.Count - $left)개 삭제" -ForegroundColor Green
-        if ($left) { Write-Host " 지우지 못한 파일 $left 개가 남았습니다. PC를 재부팅한 뒤 다시 시도하세요." -ForegroundColor Yellow }
-
+        if ($left) { Write-Host " 지우지 못한 파일 ${left}개가 남았습니다. 재부팅 뒤 다시 시도하세요." -ForegroundColor Yellow }
         Write-Host ' 스풀러 시작 중...'
         Start-Service Spooler -ErrorAction Stop
         (Get-Service Spooler).WaitForStatus('Running', [TimeSpan]::FromSeconds(20))
@@ -241,3 +249,433 @@ function Repair-Spooler {
     }
 }
 
+function Open-PrinterSettings {
+    if ((Get-OsInfo).Family -eq '10' -or (Get-OsInfo).Family -eq '11') { Start-Process 'ms-settings:printers' }
+    else { Start-Process 'control.exe' 'printers' }
+}
+
+# ---------------------------------------------------------------- 네트워크 프린터 찾기
+function Get-LocalSubnets {
+    $subs = @{}
+    foreach ($n in (Get-NetworkInfo)) {
+        if (-not $n.Gateway) { continue }
+        foreach ($ip in @($n.IPs)) {
+            if ($ip -match '^(127|169\.254)\.') { continue }
+            $p = $ip.Split('.')
+            $subs["$($p[0]).$($p[1]).$($p[2])"] = $ip
+        }
+    }
+    return $subs
+}
+
+function Find-OpenPorts([string[]]$ips, [int[]]$ports, [int]$waitMs = 900, [int]$batchSize = 120) {
+    $open = @{}
+    $list = New-Object System.Collections.ArrayList
+    foreach ($ip in $ips) { foreach ($port in $ports) { [void]$list.Add(@($ip, $port)) } }
+    $jobs = $list.ToArray()
+    for ($i = 0; $i -lt $jobs.Length; $i += $batchSize) {
+        $batch = New-Object System.Collections.ArrayList
+        $end = [math]::Min($i + $batchSize, $jobs.Length) - 1
+        for ($k = $i; $k -le $end; $k++) {
+            $j = $jobs[$k]
+            $c = New-Object Net.Sockets.TcpClient
+            try { $ar = $c.BeginConnect($j[0], $j[1], $null, $null); [void]$batch.Add(@($c, $ar, $j[0], $j[1])) } catch { $c.Close() }
+        }
+        Start-Sleep -Milliseconds $waitMs
+        foreach ($b in $batch) {
+            try { if ($b[1].IsCompleted -and $b[0].Connected) { if (-not $open.ContainsKey($b[2])) { $open[$b[2]] = New-Object System.Collections.ArrayList }; [void]$open[$b[2]].Add($b[3]) } } catch { }
+            try { $b[0].Close() } catch { }
+        }
+        Write-Host '.' -NoNewline
+    }
+    Write-Host ''
+    return $open
+}
+
+function Find-NetworkPrinters {
+    $subs = Get-LocalSubnets
+    if ($subs.Count -eq 0) { Write-Host ' 연결된 네트워크를 찾지 못했습니다.' -ForegroundColor Red; return @() }
+    $ips = New-Object System.Collections.ArrayList
+    foreach ($s in $subs.Keys) { for ($i = 1; $i -le 254; $i++) { $ip = "$s.$i"; if ($ip -ne $subs[$s]) { [void]$ips.Add($ip) } } }
+    Write-Host (" 네트워크 {0} 에서 프린터를 찾는 중 (20~40초)" -f (@($subs.Keys | ForEach-Object { "$_.x" }) -join ', ')) -ForegroundColor Cyan
+    $open = Find-OpenPorts @($ips) @(9100, 515, 631)
+
+    $installed = @{}
+    $portMap = Get-PrinterPortMap
+    $allPrinters = @(Get-Wmi Win32_Printer)
+    foreach ($p in $allPrinters) {
+        $h = $portMap[[string]$p.PortName]
+        if ($h) { if (-not $installed.ContainsKey($h)) { $installed[$h] = New-Object System.Collections.ArrayList }; [void]$installed[$h].Add($p.Name) }
+    }
+
+    $result = New-Object System.Collections.ArrayList
+    $sorted = @($open.Keys | Sort-Object { $p = $_.Split('.'); [int]$p[3] })
+    foreach ($ip in $sorted) {
+        Write-Host "  $ip 정보 읽는 중..." -ForegroundColor DarkGray
+        $snmp = Get-PrinterSnmpInfo $ip
+        $supText = ''; $low = $false
+        if ($snmp) {
+            $supText = (@($snmp.Supplies | ForEach-Object { "$($_.Name) $($_.Text)" }) -join ' / ')
+            $low = @($snmp.Supplies | Where-Object { $_._Level -eq 'bad' }).Count -gt 0
+        }
+        $inst = if ($installed.ContainsKey($ip)) { @($installed[$ip]) -join ', ' } else { '' }
+        if (-not $inst -and $snmp -and $snmp.Model) {
+            # IP 포트가 아닌 방식(WSD 등)으로 설치된 경우: 모델 이름으로 추정
+            $mk = (($snmp.Model -replace '\s+[\d.]+$', '') -replace '[^A-Za-z0-9]', '').ToLower()
+            $guess = @($allPrinters | Where-Object {
+                $n = (([string]$_.Name) -replace '[^A-Za-z0-9]', '').ToLower()
+                $mk.Length -ge 4 -and $n.Length -ge 4 -and ($n.Contains($mk) -or $mk.Contains($n))
+            } | ForEach-Object { "$($_.Name) [$($_.PortName)]" })
+            if ($guess.Count) { $inst = (($guess -join ', ') + ' (모델명으로 추정)') }
+        }
+        [void]$result.Add((New-Obj @{
+            IP = $ip; Ports = (@($open[$ip]) -join ','); Raw = (@($open[$ip]) -contains 9100); Lpr = (@($open[$ip]) -contains 515)
+            Model = if ($snmp) { $snmp.Model } else { '(SNMP 응답 없음)' }
+            Serial = if ($snmp) { $snmp.Serial } else { '' }
+            Pages = if ($snmp -and $null -ne $snmp.Pages) { '{0:N0}' -f $snmp.Pages } else { '' }
+            Supplies = $supText; SupplyList = if ($snmp) { $snmp.Supplies } else { @() }
+            Installed = $inst
+            _Level = if ($low) { 'warn' } else { '' }
+        }))
+    }
+    return @($result)
+}
+
+function Save-PrinterStatusReport($printers) {
+    Initialize-Dir $ReportDir
+    $rows = ConvertTo-HtmlTable $printers @('IP', '모델', '시리얼', '총 인쇄 매수', '소모품 잔량', '이 PC에 설치된 이름') @('IP', 'Model', 'Serial', 'Pages', 'Supplies', 'Installed') '찾은 프린터 없음'
+    $stamp = Get-Date
+    $html = "<!DOCTYPE html><html lang='ko'><head><meta http-equiv='Content-Type' content='text/html; charset=utf-8'><title>프린터 현황</title><style>$(Get-ReportCss)</style></head><body>" +
+            "<h1>네트워크 프린터 현황</h1><div class='meta'>점검 PC: $(Enc $env:COMPUTERNAME) · $($stamp.ToString('yyyy-MM-dd HH:mm'))</div>$rows" +
+            "<p class='note'>소모품 잔량은 프린터가 알려 주는 값입니다. 일부 프린터는 '남아 있음'처럼 대략적인 값만 알려 주고, 무한잉크(잉크탱크) 프린터는 실제 탱크 눈금과 다를 수 있습니다. '찼음'은 폐토너·폐잉크 통이 찬 정도입니다.</p></body></html>"
+    $path = Join-Path $ReportDir ('프린터현황_{0}.html' -f $stamp.ToString('yyyyMMdd_HHmm'))
+    Write-Utf8File $path $html
+    return $path
+}
+
+function Invoke-PrinterFinder {
+    Write-Host ''
+    $list = @(Find-NetworkPrinters)
+    Write-Host ''
+    if ($list.Count -eq 0) {
+        Write-Host ' 네트워크에서 프린터를 찾지 못했습니다.' -ForegroundColor Yellow
+        Write-Host ' 프린터 전원, 네트워크 케이블(또는 Wi-Fi 연결), 같은 공유기에 연결됐는지 확인하세요.' -ForegroundColor DarkGray
+        return
+    }
+    for ($i = 0; $i -lt $list.Count; $i++) {
+        $p = $list[$i]
+        $color = if ($p._Level) { 'Yellow' } else { 'White' }
+        Write-Host ('  {0,2}. {1,-15} {2}' -f ($i + 1), $p.IP, $p.Model) -ForegroundColor $color
+        if ($p.Serial -or $p.Pages) { Write-Host ("      시리얼: {0}   총 인쇄: {1}" -f $p.Serial, $p.Pages) -ForegroundColor DarkGray }
+        foreach ($s in @($p.SupplyList)) {
+            $c = switch ($s._Level) { 'bad' { 'Red' } 'warn' { 'Yellow' } default { 'DarkGray' } }
+            Write-Host ("      - {0}: {1}" -f $s.Name, $s.Text) -ForegroundColor $c
+        }
+        if ($p.Installed) { Write-Host "      이 PC에 설치됨: $($p.Installed)" -ForegroundColor Green }
+        else { Write-Host "      이 PC에 설치 안 됨 (포트: $($p.Ports))" -ForegroundColor DarkGray }
+    }
+    Write-Host '  ※ 잉크 잔량은 프린터가 알려 주는 값입니다. 무한잉크(잉크탱크) 프린터는 실제 탱크 눈금과 다를 수 있으니 눈으로도 확인하세요.' -ForegroundColor DarkGray
+    $path = Save-PrinterStatusReport $list
+    Write-Host ''
+    Write-Host " 프린터 현황 저장: $path" -ForegroundColor Green
+    Write-WorkLog "네트워크 프린터 찾기: $($list.Count)대 ($(Join-Names $list 'IP'))"
+    $ans = Read-Host ' 설치할 프린터 번호 (엔터 = 끝내기, H = 현황 보고서 열기)'
+    if ($ans -match '^\s*[Hhㅗ]\s*$') { Start-Process $path; return }
+    if ($ans -match '^\d+$' -and [int]$ans -ge 1 -and [int]$ans -le $list.Count) {
+        $sel = $list[[int]$ans - 1]
+        Invoke-PrinterInstall -Ip $sel.IP -Model $sel.Model
+    }
+}
+
+# ---------------------------------------------------------------- 드라이버 (USB 드라이버 폴더 / INF)
+function Get-DriverFolders {
+    $dirs = New-Object System.Collections.ArrayList
+    foreach ($d in @((Join-Path $DataRoot '드라이버'), (Join-Path $KitRoot '드라이버'))) { if ((Test-Path -LiteralPath $d) -and -not ($dirs -contains $d)) { [void]$dirs.Add($d) } }
+    foreach ($ld in (Get-Wmi Win32_LogicalDisk 'DriveType=2')) {
+        $d = "$($ld.DeviceID)\드라이버"
+        if ((Test-Path -LiteralPath $d) -and -not ($dirs -contains $d)) { [void]$dirs.Add($d) }
+    }
+    return @($dirs)
+}
+
+function Get-InfSections([string]$text) {
+    $sections = @{}
+    $cur = $null
+    foreach ($line in ($text -split "`r?`n")) {
+        $l = $line.Trim()
+        if ($l.StartsWith(';') -or $l.Length -eq 0) { continue }
+        if ($l -match '^\[(.+)\]$') { $cur = $Matches[1].Trim().ToLower(); if (-not $sections.ContainsKey($cur)) { $sections[$cur] = New-Object System.Collections.ArrayList }; continue }
+        if ($cur) { [void]$sections[$cur].Add($l) }
+    }
+    return $sections
+}
+
+function Resolve-InfString([string]$s, $strings) {
+    $s = $s.Trim()
+    if ($s -match '^%(.+)%$') { $k = $Matches[1].ToLower(); if ($strings.ContainsKey($k)) { return $strings[$k] } }
+    return $s.Trim('"')
+}
+
+# INF 하나에서 이 PC(32/64비트)에 맞는 프린터 모델 이름 목록
+function Get-InfPrinterModels([string]$infPath) {
+    $text = Read-TextFile $infPath
+    if (-not $text) { return @() }
+    if ($text -notmatch '(?im)^\s*Class\s*=\s*Printer' -and $text -notmatch '(?i)4D36E979-E325-11CE-BFC1-08002BE10318') { return @() }
+    $sec = Get-InfSections $text
+    $strings = @{}
+    foreach ($name in @('strings.0412', 'strings')) {
+        if ($sec.ContainsKey($name)) {
+            foreach ($l in $sec[$name]) { if ($l -match '^([^=]+?)\s*=\s*"?(.*?)"?\s*$') { $k = $Matches[1].Trim().ToLower(); if (-not $strings.ContainsKey($k)) { $strings[$k] = $Matches[2] } } }
+        }
+    }
+    $os = Get-OsInfo
+    $arch = if ($os.IsArm) { 'ntarm64' } elseif ($os.Is64) { 'ntamd64' } else { 'ntx86' }
+    $models = New-Object System.Collections.ArrayList
+    if (-not $sec.ContainsKey('manufacturer')) { return @() }
+    foreach ($l in $sec['manufacturer']) {
+        if ($l -notmatch '=') { continue }
+        $right = $l.Substring($l.IndexOf('=') + 1).Split(',')
+        $base = $right[0].Trim().ToLower()
+        $decos = @($right | Select-Object -Skip 1 | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ })
+        $candidates = New-Object System.Collections.ArrayList
+        foreach ($d in $decos) { if ($d.StartsWith($arch)) { [void]$candidates.Add("$base.$d") } }
+        if ($candidates.Count -eq 0 -and -not $os.Is64) { [void]$candidates.Add($base) }        # 32비트 옛날 INF
+        if ($candidates.Count -eq 0 -and $decos.Count -eq 0) { [void]$candidates.Add($base) }   # 장식 없는 INF
+        foreach ($c in $candidates) {
+            if (-not $sec.ContainsKey($c)) { continue }
+            foreach ($ml in $sec[$c]) {
+                if ($ml -notmatch '^(.+?)\s*=') { continue }
+                $name = Resolve-InfString $Matches[1] $strings
+                if ($name -match '^\{[0-9A-Fa-f-]+\}$') { continue }   # 모델이 아니라 내부 GUID
+                if ($name -and -not ($models -contains $name)) { [void]$models.Add($name) }
+            }
+        }
+    }
+    return @($models)
+}
+
+function Find-DriverInfs {
+    $result = New-Object System.Collections.ArrayList
+    foreach ($dir in (Get-DriverFolders)) {
+        Write-Host "  $dir 검색 중..." -ForegroundColor DarkGray
+        foreach ($f in @(Get-FilesSafe @($dir) | Where-Object { $_.Extension -eq '.inf' })) {
+            foreach ($m in (Get-InfPrinterModels $f.FullName)) {
+                [void]$result.Add((New-Obj @{ Model = $m; Inf = $f.FullName; Folder = $f.Directory.Name }))
+            }
+        }
+    }
+    return @($result)
+}
+
+function Get-InstalledDriverNames {
+    $os = Get-OsInfo
+    $envPattern = if ($os.Is64) { 'x64' } else { 'x86|Intel' }
+    $names = New-Object System.Collections.ArrayList
+    foreach ($d in (Get-Wmi Win32_PrinterDriver)) {
+        $parts = ([string]$d.Name).Split(',')
+        if ($parts.Count -gt 2 -and $parts[2] -notmatch $envPattern) { continue }
+        if (-not ($names -contains $parts[0])) { [void]$names.Add($parts[0]) }
+    }
+    return @($names | Sort-Object)
+}
+
+function Install-DriverFromInf([string]$inf, [string]$model) {
+    Write-Host " 드라이버 설치 중: $model" -ForegroundColor Cyan
+    $os = Get-OsInfo
+    if ($os.IsWin8Up) {
+        try {
+            & pnputil.exe /add-driver "$inf" 2>&1 | Out-Null
+            if ($LASTEXITCODE -ne 0) { & pnputil.exe -a "$inf" 2>&1 | Out-Null }
+            Add-PrinterDriver -Name $model -ErrorAction Stop
+            return $true
+        } catch { Write-Host "  (기본 방식 실패, 다른 방식으로 다시 시도: $($_.Exception.Message))" -ForegroundColor DarkGray }
+    }
+    # XP ~ 11 공통: printui
+    $p = Start-Process rundll32.exe -ArgumentList @('printui.dll,PrintUIEntry', '/ia', '/m', "`"$model`"", '/f', "`"$inf`"") -Wait -PassThru
+    Start-Sleep -Seconds 2
+    return ((Get-InstalledDriverNames) -contains $model)
+}
+
+# ---------------------------------------------------------------- 포트 / 프린터 만들기
+function New-TcpIpPort([string]$ip, [bool]$useLpr = $false) {
+    $name = "IP_$ip"
+    $exists = @(Get-Wmi Win32_TCPIPPrinterPort "Name='$name'").Count -gt 0
+    if ($exists) { return $name }
+    if ((Get-OsInfo).IsWin8Up -and -not $useLpr) {
+        try { Add-PrinterPort -Name $name -PrinterHostAddress $ip -ErrorAction Stop; return $name } catch { }
+    }
+    $c = Get-WmiClassWithPrivileges 'Win32_TCPIPPrinterPort'
+    $port = $c.CreateInstance()
+    $port.Name = $name
+    $port.HostAddress = $ip
+    if ($useLpr) { $port.Protocol = 2; $port.Queue = 'lp'; $port.PortNumber = 515 } else { $port.Protocol = 1; $port.PortNumber = 9100 }
+    $port.SNMPEnabled = $false
+    [void]$port.Put()
+    return $name
+}
+
+function New-PrinterQueue([string]$name, [string]$driver, [string]$port) {
+    if ((Get-OsInfo).IsWin8Up) {
+        try { Add-Printer -Name $name -DriverName $driver -PortName $port -ErrorAction Stop; return } catch { }
+    }
+    $c = Get-WmiClassWithPrivileges 'Win32_Printer'
+    $p = $c.CreateInstance()
+    $p.DriverName = $driver
+    $p.PortName = $port
+    $p.DeviceID = $name
+    $p.Network = $false
+    $p.Shared = $false
+    [void]$p.Put()
+}
+
+function Get-PrinterWmi([string]$name) {
+    $n = $name.Replace('\', '\\').Replace("'", "\'")
+    $p = Get-Wmi Win32_Printer "Name='$n'" | Select-Object -First 1
+    if ($p) { $p.PSBase.Scope.Options.EnablePrivileges = $true }
+    return $p
+}
+
+function Get-UniquePrinterName([string]$base) {
+    $names = @(Get-Wmi Win32_Printer | ForEach-Object { [string]$_.Name })
+    if (-not ($names -contains $base)) { return $base }
+    for ($i = 2; $i -lt 50; $i++) { $n = "$base ($i)"; if (-not ($names -contains $n)) { return $n } }
+    return "$base $(Get-Random)"
+}
+
+function Select-FromList($items, [string]$prompt) {
+    $arr = @($items)
+    for ($i = 0; $i -lt $arr.Count; $i++) { Write-Host ('  {0,3}. {1}' -f ($i + 1), $arr[$i]) }
+    $a = Read-Host $prompt
+    if ($a -match '^\d+$' -and [int]$a -ge 1 -and [int]$a -le $arr.Count) { return $arr[[int]$a - 1] }
+    return $null
+}
+
+function Invoke-PrinterInstall([string]$Ip, [string]$Model) {
+    if (-not (Test-Admin)) { Write-Host ' 관리자 권한이 필요합니다.' -ForegroundColor Red; return }
+    Write-Host ''
+    Write-Host ' ===== 프린터 설치 마법사 =====' -ForegroundColor White
+    Write-Host ' (네트워크 프린터를 IP로 설치합니다. USB 프린터는 케이블을 꽂으면 Windows가 자동으로 잡거나, 아래 "Windows 프린터 추가 창"을 쓰세요.)' -ForegroundColor DarkGray
+
+    # 1. IP
+    if (-not $Ip) {
+        $Ip = (Read-Host ' 1) 프린터 IP (예: 192.168.0.50, W = Windows 프린터 추가 창 열기)').Trim()
+        if ($Ip -match '^[Wwㅈ]$') { Start-Process rundll32.exe 'printui.dll,PrintUIEntry /il'; return }
+    } else { Write-Host " 1) 프린터 IP: $Ip" }
+    if ($Ip -notmatch '^\d{1,3}(\.\d{1,3}){3}$') { Write-Host ' IP 형식이 아닙니다.' -ForegroundColor Red; return }
+
+    Write-Host '    연결 확인 중...' -ForegroundColor DarkGray
+    $open = Find-OpenPorts @($Ip) @(9100, 515, 631) 1500 10
+    $ports = if ($open.ContainsKey($Ip)) { @($open[$Ip]) } else { @() }
+    $useLpr = $false
+    if ($ports -contains 9100) { Write-Host '    RAW(9100) 포트로 연결합니다.' -ForegroundColor Green }
+    elseif ($ports -contains 515) { Write-Host '    LPR(515) 포트로 연결합니다.' -ForegroundColor Green; $useLpr = $true }
+    elseif ($ports.Count -gt 0) {
+        Write-Host '    이 프린터는 IPP(631)만 열려 있습니다. Windows 프린터 추가 창에서 "IP 주소로 추가"를 쓰세요.' -ForegroundColor Yellow
+        Start-Process rundll32.exe 'printui.dll,PrintUIEntry /il'; return
+    } else {
+        $ping = Test-Ping $Ip
+        Write-Host ("    프린터가 응답하지 않습니다 (ping: {0}). 전원·케이블·IP를 확인하세요." -f $(if ($ping) { '응답함' } else { '응답 없음' })) -ForegroundColor Yellow
+        if (-not (Test-Yes (Read-Host '    그래도 RAW(9100)로 설치를 계속할까요? (Y/N)'))) { return }
+    }
+    if (-not $Model) {
+        $snmp = Get-PrinterSnmpInfo $Ip
+        if ($snmp -and $snmp.Model) { $Model = $snmp.Model; Write-Host "    프린터 모델: $Model" -ForegroundColor Green }
+    }
+
+    # 2. 드라이버
+    Write-Host ''
+    Write-Host ' 2) 드라이버 선택' -ForegroundColor White
+    Write-Host '    1. USB "드라이버" 폴더에서 찾기 (제조사 드라이버, 권장)'
+    Write-Host '    2. 이 PC에 이미 설치된 드라이버 중에서 고르기'
+    Write-Host '    3. Windows 프린터 추가 창으로 직접 설치'
+    $how = Read-Host '    번호'
+    $driver = $null
+    if ($how -eq '1') {
+        $infs = @(Find-DriverInfs)
+        if ($infs.Count -eq 0) {
+            Write-Host '    드라이버를 찾지 못했습니다. USB 최상위에 "드라이버" 폴더를 만들고, 제조사 드라이버 압축을 풀어 넣어 주세요.' -ForegroundColor Yellow
+            return
+        }
+        # 모델 이름이 비슷한 것을 위로
+        $key = if ($Model) { ($Model -replace '[^A-Za-z0-9]', '').ToLower() } else { '' }
+        $scored = @($infs | Sort-Object @{ Expression = { $m = ($_.Model -replace '[^A-Za-z0-9]', '').ToLower(); if ($key -and ($key.Contains($m) -or $m.Contains($key))) { 0 } else { 1 } } }, Model)
+        $shown = @($scored | Select-Object -First 40)
+        $labels = @($shown | ForEach-Object { "$($_.Model)   [$($_.Folder)]" })
+        $pick = Select-FromList $labels '    설치할 모델 번호'
+        if (-not $pick) { Write-Host '    취소했습니다.'; return }
+        $chosen = $shown[[array]::IndexOf($labels, $pick)]
+        if (-not (Install-DriverFromInf $chosen.Inf $chosen.Model)) { Write-Host '    드라이버 설치에 실패했습니다. 32/64비트가 맞는 드라이버인지 확인하세요.' -ForegroundColor Red; return }
+        $driver = $chosen.Model
+        Write-WorkLog "드라이버 설치: $driver"
+    } elseif ($how -eq '2') {
+        $names = @(Get-InstalledDriverNames)
+        $driver = Select-FromList $names '    드라이버 번호'
+        if (-not $driver) { Write-Host '    취소했습니다.'; return }
+    } elseif ($how -eq '3') {
+        Start-Process rundll32.exe 'printui.dll,PrintUIEntry /il'; return
+    } else { Write-Host '    취소했습니다.'; return }
+
+    # 3. 이름
+    $defName = Get-UniquePrinterName $driver
+    $name = Read-Host "  3) 프린터 이름 (엔터 = $defName)"
+    if (Test-Blank $name) { $name = $defName } else { $name = Get-UniquePrinterName $name.Trim() }
+
+    # 4. 설치
+    try {
+        Write-Host ' 4) 설치 중...' -ForegroundColor Cyan
+        $port = New-TcpIpPort $Ip $useLpr
+        New-PrinterQueue $name $driver $port
+        Start-Sleep -Seconds 1
+        $p = Get-PrinterWmi $name
+        if (-not $p) { throw '프린터가 만들어지지 않았습니다.' }
+        Write-Host "    설치 완료: $name ($port)" -ForegroundColor Green
+        Write-WorkLog "프린터 설치: $name / $Ip / $driver"
+    } catch {
+        Write-Host "    설치 실패: $($_.Exception.Message)" -ForegroundColor Red
+        return
+    }
+
+    # 5. 기본 프린터 / 테스트 페이지
+    if (Test-Yes (Read-Host ' 5) 기본 프린터로 지정할까요? (Y/N)')) {
+        try { [void]$p.SetDefaultPrinter(); Write-Host '    기본 프린터로 지정했습니다.' -ForegroundColor Green; Write-WorkLog "기본 프린터 지정: $name" } catch { Write-Host "    실패: $($_.Exception.Message)" -ForegroundColor Red }
+    }
+    if (Test-Yes (Read-Host ' 6) 테스트 페이지를 인쇄할까요? (Y/N)')) {
+        try { [void]$p.PrintTestPage(); Write-Host '    테스트 페이지를 보냈습니다.' -ForegroundColor Green; Write-WorkLog "테스트 페이지 인쇄: $name" } catch { Write-Host "    실패: $($_.Exception.Message)" -ForegroundColor Red }
+    }
+}
+
+# ---------------------------------------------------------------- 연결 방식 바꾸기 (WSD 등 → 고정 IP 포트)
+function Invoke-PrinterPortChange {
+    if (-not (Test-Admin)) { Write-Host ' 관리자 권한이 필요합니다.' -ForegroundColor Red; return }
+    $list = @(Get-PrinterData | Where-Object { $_.Type -ne '가상/소프트웨어' -and $_.Type -ne '공유(서버)' })
+    if ($list.Count -eq 0) { Write-Host ' 바꿀 수 있는 프린터가 없습니다.' -ForegroundColor Yellow; return }
+    Write-Host ''
+    Write-Host ' 프린터를 고정 IP(표준 TCP/IP) 포트로 바꿉니다. WSD 연결이 자주 끊길 때 효과가 좋습니다.' -ForegroundColor DarkGray
+    for ($i = 0; $i -lt $list.Count; $i++) { Write-Host ('  {0}. {1}  [{2}, {3}]' -f ($i + 1), $list[$i].Name, $list[$i].Type, $list[$i].Port) }
+    $a = Read-Host ' 바꿀 프린터 번호'
+    if ($a -notmatch '^\d+$' -or [int]$a -lt 1 -or [int]$a -gt $list.Count) { Write-Host ' 취소했습니다.'; return }
+    $target = $list[[int]$a - 1]
+    $ip = (Read-Host ' 프린터 IP (모르면 엔터 → 네트워크에서 찾기)').Trim()
+    if (-not $ip) {
+        $found = @(Find-NetworkPrinters)
+        if ($found.Count -eq 0) { Write-Host ' 찾지 못했습니다. 프린터 설정 화면이나 네트워크 설정 인쇄물에서 IP를 확인하세요.' -ForegroundColor Yellow; return }
+        $ip = Select-FromList @($found | ForEach-Object { "$($_.IP)  $($_.Model)" }) ' IP 번호'
+        if (-not $ip) { return }
+        $ip = $ip.Split(' ')[0]
+    }
+    if ($ip -notmatch '^\d{1,3}(\.\d{1,3}){3}$') { Write-Host ' IP 형식이 아닙니다.' -ForegroundColor Red; return }
+    Write-Host ' 참고: 공유기가 프린터 IP를 바꾸지 않도록, 프린터나 공유기에서 IP를 고정해 두는 것이 좋습니다.' -ForegroundColor Yellow
+    try {
+        $port = New-TcpIpPort $ip $false
+        if ((Get-OsInfo).IsWin8Up) {
+            try { Set-Printer -Name $target.Name -PortName $port -ErrorAction Stop } catch {
+                $p = Get-PrinterWmi $target.Name; $p.PortName = $port; [void]$p.Put()
+            }
+        } else {
+            $p = Get-PrinterWmi $target.Name; $p.PortName = $port; [void]$p.Put()
+        }
+        Write-Host " 완료: '$($target.Name)' → $port" -ForegroundColor Green
+        Write-WorkLog "프린터 포트 변경: $($target.Name) $($target.Port) → $port"
+        if (Test-Yes (Read-Host ' 테스트 페이지를 인쇄할까요? (Y/N)')) { $p = Get-PrinterWmi $target.Name; [void]$p.PrintTestPage(); Write-Host ' 테스트 페이지를 보냈습니다.' -ForegroundColor Green }
+    } catch { Write-Host " 실패: $($_.Exception.Message)" -ForegroundColor Red }
+}
