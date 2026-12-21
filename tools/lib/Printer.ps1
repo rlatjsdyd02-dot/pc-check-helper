@@ -640,7 +640,7 @@ function Invoke-PrinterInstall([string]$Ip, [string]$Model) {
         try { [void]$p.SetDefaultPrinter(); Write-Host '    기본 프린터로 지정했습니다.' -ForegroundColor Green; Write-WorkLog "기본 프린터 지정: $name" } catch { Write-Host "    실패: $($_.Exception.Message)" -ForegroundColor Red }
     }
     if (Test-Yes (Read-Host ' 6) 테스트 페이지를 인쇄할까요? (Y/N)')) {
-        try { [void]$p.PrintTestPage(); Write-Host '    테스트 페이지를 보냈습니다.' -ForegroundColor Green; Write-WorkLog "테스트 페이지 인쇄: $name" } catch { Write-Host "    실패: $($_.Exception.Message)" -ForegroundColor Red }
+        [void](Send-PrinterTestPage $name)
     }
 }
 
@@ -676,6 +676,105 @@ function Invoke-PrinterPortChange {
         }
         Write-Host " 완료: '$($target.Name)' → $port" -ForegroundColor Green
         Write-WorkLog "프린터 포트 변경: $($target.Name) $($target.Port) → $port"
-        if (Test-Yes (Read-Host ' 테스트 페이지를 인쇄할까요? (Y/N)')) { $p = Get-PrinterWmi $target.Name; [void]$p.PrintTestPage(); Write-Host ' 테스트 페이지를 보냈습니다.' -ForegroundColor Green }
+        if (Test-Yes (Read-Host ' 테스트 페이지를 인쇄할까요? (Y/N)')) { [void](Send-PrinterTestPage $target.Name) }
     } catch { Write-Host " 실패: $($_.Exception.Message)" -ForegroundColor Red }
+}
+
+# ---------------------------------------------------------------- 테스트 페이지 인쇄 (XP ~ 11)
+function Get-PrinterJobs([string]$name) {
+    $prefix = "$name,"
+    return @(Get-Wmi Win32_PrintJob | Where-Object { ([string]$_.Name).StartsWith($prefix) })
+}
+
+# Windows 표준 테스트 페이지를 보내고, 대기열을 30초 동안 지켜보며 결과를 알려 줍니다.
+function Send-PrinterTestPage([string]$name) {
+    $p = Get-PrinterWmi $name
+    if (-not $p) { Write-Host "    '$name' 프린터를 찾지 못했습니다." -ForegroundColor Red; return $false }
+
+    if ($p.WorkOffline) {
+        Write-Host '    이 프린터는 "오프라인으로 프린터 사용"이 켜져 있어 인쇄물이 대기열에 쌓이기만 합니다.' -ForegroundColor Yellow
+        if (Test-Yes (Read-Host '    오프라인 사용을 끄고 인쇄할까요? (Y/N)')) {
+            try { $p.WorkOffline = $false; [void]$p.Put(); $p = Get-PrinterWmi $name; Write-Host '    오프라인 사용을 껐습니다.' -ForegroundColor Green; Write-WorkLog "프린터 오프라인 사용 해제: $name" }
+            catch { Write-Host "    오프라인 사용을 끄지 못했습니다: $($_.Exception.Message)" -ForegroundColor Red }
+        }
+    }
+
+    $before = @{}
+    foreach ($j in (Get-PrinterJobs $name)) { $before[[string]$j.JobId] = $true }
+    if ($before.Count) { Write-Host "    참고: 이 프린터 대기열에 이미 문서 $($before.Count)개가 있습니다. 앞 문서가 막혀 있으면 테스트 페이지도 안 나옵니다 (메뉴 8번)." -ForegroundColor Yellow }
+
+    try { $r = $p.PrintTestPage() } catch { Write-Host "    보내지 못했습니다: $($_.Exception.Message)" -ForegroundColor Red; return $false }
+    if ($r -and $r.ReturnValue -ne 0) { Write-Host "    보내지 못했습니다 (오류 코드 $($r.ReturnValue))." -ForegroundColor Red; return $false }
+    if ([string]$p.DriverName -match 'PDF|XPS|OneNote') { Write-Host '    가상 프린터입니다. 저장 창이 뜨면 파일로 저장됩니다.' -ForegroundColor DarkGray }
+    Write-Host '    테스트 페이지를 보냈습니다. 인쇄 상태를 확인하는 중 (최대 30초)' -NoNewline -ForegroundColor Cyan
+
+    $seen = $false; $problem = ''; $waiting = $false
+    for ($i = 0; $i -lt 30; $i++) {
+        Start-Sleep -Seconds 1
+        Write-Host '.' -NoNewline
+        $jobs = @(Get-PrinterJobs $name | Where-Object { -not $before.ContainsKey([string]$_.JobId) })
+        if ($jobs.Count) {
+            $seen = $true
+            $st = [string]$jobs[0].JobStatus
+            if ($st -match 'Error|Offline|Paper|Blocked|Intervention|Paused|Deleting|오류|오프라인|용지|일시') { $problem = $st; break }
+            if ($i -eq 29) { $waiting = $true }
+        } elseif ($seen -or $i -ge 2) { break }   # 대기열에서 빠짐 = 프린터로 넘어감
+    }
+    Write-Host ''
+
+    $ps = Get-PrinterWmi $name
+    $pst = if ($ps) { [int]$ps.PrinterStatus } else { 0 }
+    if ($problem) {
+        Write-Host "    [문제] 인쇄 대기열 상태: $problem" -ForegroundColor Red
+        Write-Host '    프린터 전원, 용지·잉크, 케이블/네트워크를 확인하세요. 계속 막히면 메뉴 8번(인쇄 막힘 해결).' -ForegroundColor Yellow
+        Write-WorkLog "테스트 페이지 인쇄: $name - 문제 ($problem)"
+        return $false
+    }
+    if ($waiting) {
+        Write-Host '    [대기 중] 30초가 지나도 대기열에 남아 있습니다.' -ForegroundColor Yellow
+        Write-Host '    프린터가 꺼져 있거나 연결이 끊겼을 수 있습니다. 확인 뒤에도 안 나오면 메뉴 8번(인쇄 막힘 해결).' -ForegroundColor Yellow
+        Write-WorkLog "테스트 페이지 인쇄: $name - 대기열에 남음"
+        return $false
+    }
+    if ($pst -eq 7 -or ($ps -and $ps.WorkOffline)) {
+        Write-Host '    [확인 필요] 보냈지만 프린터가 오프라인으로 표시됩니다. 전원과 연결을 확인하세요.' -ForegroundColor Yellow
+        Write-WorkLog "테스트 페이지 인쇄: $name - 보냄 (프린터 오프라인 표시)"
+        return $false
+    }
+    Write-Host '    [완료] 프린터로 넘어갔습니다. 종이가 나오는지 확인하세요.' -ForegroundColor Green
+    Write-WorkLog "테스트 페이지 인쇄: $name"
+    return $true
+}
+
+function Invoke-TestPrint {
+    $list = @(Get-PrinterData)
+    if ($list.Count -eq 0) { Write-Host ' 설치된 프린터가 없습니다. 메뉴 5번으로 설치하세요.' -ForegroundColor Yellow; return }
+    Write-Host ''
+    for ($i = 0; $i -lt $list.Count; $i++) {
+        $x = $list[$i]
+        $extra = @()
+        if ($x.Default) { $extra += '기본' }
+        if ($x.Address) { $extra += "$($x.Address) $($x.Ping)" }
+        if ($x.Queued) { $extra += "대기 문서 $($x.Queued)개" }
+        $color = if ($x._Level -eq 'bad') { 'Red' } elseif ($x._Level -eq 'warn') { 'Yellow' } else { 'White' }
+        Write-Host ('  {0}. {1}  [{2}, {3}{4}]' -f ($i + 1), $x.Name, $x.Type, $x.Status, $(if ($extra.Count) { ', ' + ($extra -join ', ') } else { '' })) -ForegroundColor $color
+    }
+    $a = Read-Host ' 인쇄할 프린터 번호 (예: 1 또는 1,3 / 엔터 = 기본 프린터 / 0 = 취소)'
+    $targets = @()
+    if (Test-Blank $a) {
+        $targets = @($list | Where-Object { $_.Default })
+        if ($targets.Count -eq 0) { Write-Host ' 기본 프린터가 없습니다. 번호를 고르세요.' -ForegroundColor Yellow; return }
+    } else {
+        foreach ($n in (Read-Numbers $a $list.Count)) { $targets += $list[$n - 1] }
+    }
+    if ($targets.Count -eq 0) { Write-Host ' 취소했습니다.'; return }
+    foreach ($x in $targets) {
+        Write-Host ''
+        Write-Host " [$($x.Name)]" -ForegroundColor White
+        if ($x.Ping -eq '응답 없음') {
+            Write-Host "    프린터($($x.Address))가 네트워크에서 응답하지 않습니다. 전원·케이블·IP를 확인하세요." -ForegroundColor Yellow
+            if (-not (Test-Yes (Read-Host '    그래도 보낼까요? (Y/N)'))) { continue }
+        }
+        [void](Send-PrinterTestPage $x.Name)
+    }
 }
