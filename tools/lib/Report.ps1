@@ -113,8 +113,8 @@ function New-FullReport([switch]$CheckWU) {
 
     if (@($net | Where-Object { $_.Gateway }).Count -eq 0) { Add-Issue 'bad' '네트워크' '기본 게이트웨이가 있는 네트워크가 없습니다 (네트워크 연결 확인).' }
 
-    if (-not $spooler.Running) { Add-Issue 'bad' '프린터' "인쇄 스풀러가 실행 중이 아닙니다 (상태: $($spooler.Status)) → 메뉴 4-6" }
-    if ($spooler.SpoolFiles -gt 0) { Add-Issue 'warn' '프린터' "스풀 폴더에 대기 파일 $($spooler.SpoolFiles)개: 인쇄가 막혀 있으면 메뉴 4-6" }
+    if (-not $spooler.Running) { Add-Issue 'bad' '프린터' "인쇄 스풀러가 실행 중이 아닙니다 (상태: $($spooler.Status)) → 메뉴 4-7" }
+    if ($spooler.SpoolFiles -gt 0) { Add-Issue 'warn' '프린터' "스풀 폴더에 대기 파일 $($spooler.SpoolFiles)개: 인쇄가 막혀 있으면 메뉴 4-7" }
     foreach ($p in @($printers | Where-Object { $_.Ping -eq '응답 없음' })) { Add-Issue 'bad' '프린터' "'$($p.Name)' ($($p.Address))가 네트워크에서 응답하지 않습니다 → 메뉴 4-1 인쇄 문제 진단" }
     foreach ($p in @($printers | Where-Object { $_.Status -like '오프라인*' -or $_.Status -eq '중지됨' })) { Add-Issue 'bad' '프린터' "'$($p.Name)' 상태: $($p.Status) → 메뉴 4-1 인쇄 문제 진단" }
     $old = @($drivers | Where-Object { $_._Level -eq 'bad' })
@@ -122,7 +122,7 @@ function New-FullReport([switch]$CheckWU) {
     $generic = @($drivers | Where-Object { $_._Level -eq 'warn' -and ($_.Judge -like 'Windows 내장*' -or $_.Judge -like 'Windows 범용*') })
     if ($generic.Count) { Add-Issue 'warn' '프린터' "범용/내장 드라이버 사용: $(Join-Names $generic 'UsedBy') → 제조사 드라이버 권장 (메뉴 4-4)" }
     $wsd = @($printers | Where-Object { $_.Type -eq '네트워크(WSD)' })
-    if ($wsd.Count) { Add-Issue 'warn' '프린터' "WSD 연결: $(Join-Names $wsd 'Name') → 고정 IP 포트로 바꾸면 안정적 (메뉴 4-5)" }
+    if ($wsd.Count) { Add-Issue 'warn' '프린터' "WSD 연결: $(Join-Names $wsd 'Name') → 고정 IP 포트로 바꾸면 안정적 (메뉴 4-6)" }
     if (@($problems | Where-Object { $_._Level -eq 'bad' }).Count) { Add-Issue 'bad' '장치' "프린터/USB 관련 문제 장치가 있습니다 (아래 '문제 있는 장치')" }
     if ($wu.Ok -and @($wu.Items).Count) { Add-Issue 'warn' '프린터' "Windows Update에 드라이버 업데이트 $(@($wu.Items).Count)개" }
 

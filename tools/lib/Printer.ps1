@@ -639,9 +639,15 @@ function Invoke-PrinterInstall([string]$Ip, [string]$Model) {
     if (Test-Yes (Read-Host ' 5) 기본 프린터로 지정할까요? (Y/N)')) {
         try { [void]$p.SetDefaultPrinter(); Write-Host '    기본 프린터로 지정했습니다.' -ForegroundColor Green; Write-WorkLog "기본 프린터 지정: $name" } catch { Write-Host "    실패: $($_.Exception.Message)" -ForegroundColor Red }
     }
+    $testRes = '안 함'
     if (Test-Yes (Read-Host ' 6) 테스트 페이지를 인쇄할까요? (Y/N)')) {
-        [void](Send-PrinterTestPage $name)
+        $testRes = if (Send-PrinterTestPage $name) { '완료' } else { '확인 필요' }
     }
+
+    # 7. 설치 기록 카드 (USB에 저장만 함), 8. 다른 PC용 설정 저장
+    Write-Host ' 7) 설치 기록 카드' -ForegroundColor White
+    [void](New-InstallCard $name $testRes)
+    if (Test-Yes (Read-Host ' 8) 다른 PC에도 같은 프린터를 설치하나요? 설정을 USB에 저장하면 메뉴 4-5로 바로 설치됩니다 (Y/N)')) { [void](Save-PrinterProfile $name) }
 }
 
 # ---------------------------------------------------------------- 연결 방식 바꾸기 (WSD 등 → 고정 IP 포트)
@@ -701,7 +707,7 @@ function Send-PrinterTestPage([string]$name) {
 
     $before = @{}
     foreach ($j in (Get-PrinterJobs $name)) { $before[[string]$j.JobId] = $true }
-    if ($before.Count) { Write-Host "    참고: 이 프린터 대기열에 이미 문서 $($before.Count)개가 있습니다. 앞 문서가 막혀 있으면 테스트 페이지도 안 나옵니다 (메뉴 4-6)." -ForegroundColor Yellow }
+    if ($before.Count) { Write-Host "    참고: 이 프린터 대기열에 이미 문서 $($before.Count)개가 있습니다. 앞 문서가 막혀 있으면 테스트 페이지도 안 나옵니다 (메뉴 4-7)." -ForegroundColor Yellow }
 
     try { $r = $p.PrintTestPage() } catch { Write-Host "    보내지 못했습니다: $($_.Exception.Message)" -ForegroundColor Red; return $false }
     if ($r -and $r.ReturnValue -ne 0) { Write-Host "    보내지 못했습니다 (오류 코드 $($r.ReturnValue))." -ForegroundColor Red; return $false }
@@ -726,13 +732,13 @@ function Send-PrinterTestPage([string]$name) {
     $pst = if ($ps) { [int]$ps.PrinterStatus } else { 0 }
     if ($problem) {
         Write-Host "    [문제] 인쇄 대기열 상태: $problem" -ForegroundColor Red
-        Write-Host '    프린터 전원, 용지·잉크, 케이블/네트워크를 확인하세요. 계속 막히면 메뉴 4-6(인쇄 막힘 해결).' -ForegroundColor Yellow
+        Write-Host '    프린터 전원, 용지·잉크, 케이블/네트워크를 확인하세요. 계속 막히면 메뉴 4-7(인쇄 막힘 해결).' -ForegroundColor Yellow
         Write-WorkLog "테스트 페이지 인쇄: $name - 문제 ($problem)"
         return $false
     }
     if ($waiting) {
         Write-Host '    [대기 중] 30초가 지나도 대기열에 남아 있습니다.' -ForegroundColor Yellow
-        Write-Host '    프린터가 꺼져 있거나 연결이 끊겼을 수 있습니다. 확인 뒤에도 안 나오면 메뉴 4-6(인쇄 막힘 해결).' -ForegroundColor Yellow
+        Write-Host '    프린터가 꺼져 있거나 연결이 끊겼을 수 있습니다. 확인 뒤에도 안 나오면 메뉴 4-7(인쇄 막힘 해결).' -ForegroundColor Yellow
         Write-WorkLog "테스트 페이지 인쇄: $name - 대기열에 남음"
         return $false
     }
@@ -854,7 +860,7 @@ function Get-PrintSystemFindings {
         [void]$f.Add((New-Finding 'ok' '인쇄 스풀러: 실행 중'))
         $allJobs = @(Get-Wmi Win32_PrintJob).Count
         if ($sp.SpoolFiles -gt 0 -and $allJobs -eq 0) {
-            [void]$f.Add((New-Finding 'warn' "스풀 폴더에 주인 없는 파일 $($sp.SpoolFiles)개가 남아 있습니다 (인쇄 막힘 원인일 수 있음)" '인쇄 막힘 해결 실행 (메뉴 4-6과 같음)' { Repair-Spooler; return $true }))
+            [void]$f.Add((New-Finding 'warn' "스풀 폴더에 주인 없는 파일 $($sp.SpoolFiles)개가 남아 있습니다 (인쇄 막힘 원인일 수 있음)" '인쇄 막힘 해결 실행 (메뉴 4-7과 같음)' { Repair-Spooler; return $true }))
         }
     }
     if (@(Get-NetworkInfo | Where-Object { $_.Gateway }).Count -eq 0) {
