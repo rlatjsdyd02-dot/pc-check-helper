@@ -80,7 +80,7 @@ function New-CustomerReport {
     if ($issues) {
         $rec = @($issues | Where-Object { $_.Level -eq 'bad' -or $_.Level -eq 'warn' })
         if ($rec.Count) {
-            $menuPattern = '\s*→\s*메뉴.*$|\s*\(메뉴 \d+번\)'
+            $menuPattern = '\s*→\s*메뉴.*$|\s*\(메뉴 [\d-]+번?\)'
             $li = @($rec | ForEach-Object {
                 $txt = Enc ($_.Text -replace $menuPattern, '')
                 "<li class='" + $_.Level + "'><b>[" + (Enc $_.Cat) + "]</b> " + $txt + '</li>'

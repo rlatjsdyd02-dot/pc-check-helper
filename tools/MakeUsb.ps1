@@ -89,7 +89,7 @@ try {
     $drvDir = Join-Path $target '드라이버'
     if (-not (Test-Path -LiteralPath $drvDir)) {
         New-Item -ItemType Directory -Path $drvDir | Out-Null
-        $readme = "이 폴더에 제조사 프린터 드라이버를 압축 풀어서 넣어 두세요.`r`n(.inf 파일이 들어 있는 폴더째로 넣으면 됩니다. 32비트/64비트 둘 다 넣어 두면 좋습니다.)`r`n메뉴 5번 '프린터 설치 마법사'가 여기서 드라이버를 찾습니다.`r`n"
+        $readme = "이 폴더에 제조사 프린터 드라이버를 압축 풀어서 넣어 두세요.`r`n(.inf 파일이 들어 있는 폴더째로 넣으면 됩니다. 32비트/64비트 둘 다 넣어 두면 좋습니다.)`r`n메뉴 4-4 '프린터 설치 마법사'가 여기서 드라이버를 찾습니다.`r`n"
         Write-Utf8File (Join-Path $drvDir '여기에_드라이버_넣기.txt') $readme
     }
     $ver = ''

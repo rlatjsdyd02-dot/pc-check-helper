@@ -701,7 +701,7 @@ function Send-PrinterTestPage([string]$name) {
 
     $before = @{}
     foreach ($j in (Get-PrinterJobs $name)) { $before[[string]$j.JobId] = $true }
-    if ($before.Count) { Write-Host "    참고: 이 프린터 대기열에 이미 문서 $($before.Count)개가 있습니다. 앞 문서가 막혀 있으면 테스트 페이지도 안 나옵니다 (메뉴 8번)." -ForegroundColor Yellow }
+    if ($before.Count) { Write-Host "    참고: 이 프린터 대기열에 이미 문서 $($before.Count)개가 있습니다. 앞 문서가 막혀 있으면 테스트 페이지도 안 나옵니다 (메뉴 4-6)." -ForegroundColor Yellow }
 
     try { $r = $p.PrintTestPage() } catch { Write-Host "    보내지 못했습니다: $($_.Exception.Message)" -ForegroundColor Red; return $false }
     if ($r -and $r.ReturnValue -ne 0) { Write-Host "    보내지 못했습니다 (오류 코드 $($r.ReturnValue))." -ForegroundColor Red; return $false }
@@ -726,13 +726,13 @@ function Send-PrinterTestPage([string]$name) {
     $pst = if ($ps) { [int]$ps.PrinterStatus } else { 0 }
     if ($problem) {
         Write-Host "    [문제] 인쇄 대기열 상태: $problem" -ForegroundColor Red
-        Write-Host '    프린터 전원, 용지·잉크, 케이블/네트워크를 확인하세요. 계속 막히면 메뉴 8번(인쇄 막힘 해결).' -ForegroundColor Yellow
+        Write-Host '    프린터 전원, 용지·잉크, 케이블/네트워크를 확인하세요. 계속 막히면 메뉴 4-6(인쇄 막힘 해결).' -ForegroundColor Yellow
         Write-WorkLog "테스트 페이지 인쇄: $name - 문제 ($problem)"
         return $false
     }
     if ($waiting) {
         Write-Host '    [대기 중] 30초가 지나도 대기열에 남아 있습니다.' -ForegroundColor Yellow
-        Write-Host '    프린터가 꺼져 있거나 연결이 끊겼을 수 있습니다. 확인 뒤에도 안 나오면 메뉴 8번(인쇄 막힘 해결).' -ForegroundColor Yellow
+        Write-Host '    프린터가 꺼져 있거나 연결이 끊겼을 수 있습니다. 확인 뒤에도 안 나오면 메뉴 4-6(인쇄 막힘 해결).' -ForegroundColor Yellow
         Write-WorkLog "테스트 페이지 인쇄: $name - 대기열에 남음"
         return $false
     }
@@ -748,7 +748,7 @@ function Send-PrinterTestPage([string]$name) {
 
 function Invoke-TestPrint {
     $list = @(Get-PrinterData)
-    if ($list.Count -eq 0) { Write-Host ' 설치된 프린터가 없습니다. 메뉴 5번으로 설치하세요.' -ForegroundColor Yellow; return }
+    if ($list.Count -eq 0) { Write-Host ' 설치된 프린터가 없습니다. 메뉴 4-4로 설치하세요.' -ForegroundColor Yellow; return }
     Write-Host ''
     for ($i = 0; $i -lt $list.Count; $i++) {
         $x = $list[$i]
@@ -854,7 +854,7 @@ function Get-PrintSystemFindings {
         [void]$f.Add((New-Finding 'ok' '인쇄 스풀러: 실행 중'))
         $allJobs = @(Get-Wmi Win32_PrintJob).Count
         if ($sp.SpoolFiles -gt 0 -and $allJobs -eq 0) {
-            [void]$f.Add((New-Finding 'warn' "스풀 폴더에 주인 없는 파일 $($sp.SpoolFiles)개가 남아 있습니다 (인쇄 막힘 원인일 수 있음)" '인쇄 막힘 해결 실행 (메뉴 8번과 같음)' { Repair-Spooler; return $true }))
+            [void]$f.Add((New-Finding 'warn' "스풀 폴더에 주인 없는 파일 $($sp.SpoolFiles)개가 남아 있습니다 (인쇄 막힘 원인일 수 있음)" '인쇄 막힘 해결 실행 (메뉴 4-6과 같음)' { Repair-Spooler; return $true }))
         }
     }
     if (@(Get-NetworkInfo | Where-Object { $_.Gateway }).Count -eq 0) {
@@ -866,7 +866,7 @@ function Get-PrintSystemFindings {
         $v = Get-RegValue $key 'LegacyDefaultPrinterMode'
         if ($null -eq $v -or [int]$v -ne 1) {
             $fix = { param($k) Set-OptReg $k 'LegacyDefaultPrinterMode' 1 'DWord' '기본 프린터 자동 변경 끄기'; return $true }
-            [void]$f.Add((New-Finding 'warn' 'Windows가 기본 프린터를 자동으로 바꾸는 기능이 켜져 있습니다 (마지막에 쓴 프린터가 기본이 되어 엉뚱한 곳으로 인쇄될 수 있음)' '자동 변경 끄기 (메뉴 19번으로 되돌리기 가능)' $fix $key))
+            [void]$f.Add((New-Finding 'warn' 'Windows가 기본 프린터를 자동으로 바꾸는 기능이 켜져 있습니다 (마지막에 쓴 프린터가 기본이 되어 엉뚱한 곳으로 인쇄될 수 있음)' '자동 변경 끄기 (메뉴 3-6으로 되돌리기 가능)' $fix $key))
         }
     }
     $bad = @(Get-ProblemDevices | Where-Object { $_._Level -eq 'bad' })
@@ -965,7 +965,7 @@ function Get-PrinterFindings([string]$name) {
 
     # 3. 드라이버
     if ($drv -match '^Microsoft (IPP|PCL6|PS|XPS) Class|Class Driver') {
-        [void]$f.Add((New-Finding 'warn' "Windows 범용 드라이버($drv) 사용 중 - 제조사 드라이버로 바꾸면 안정적입니다 (메뉴 5번)"))
+        [void]$f.Add((New-Finding 'warn' "Windows 범용 드라이버($drv) 사용 중 - 제조사 드라이버로 바꾸면 안정적입니다 (메뉴 4-4)"))
     } elseif (-not $virtual) { [void]$f.Add((New-Finding 'ok' "드라이버: $drv")) }
 
     # 4. 대기열
@@ -1036,7 +1036,7 @@ function Invoke-PrintDiagnosis {
     $findings = New-Object System.Collections.ArrayList
     foreach ($x in (Get-PrintSystemFindings)) { [void]$findings.Add($x) }
     if (-not $target) {
-        [void]$findings.Add((New-Finding 'bad' '설치된 프린터가 없습니다 - 메뉴 6번(찾기) → 5번(설치)'))
+        [void]$findings.Add((New-Finding 'bad' '설치된 프린터가 없습니다 - 메뉴 4-3(찾기) → 4-4(설치)'))
     } else {
         Write-Host " '$($target.Name)' 점검 중..." -ForegroundColor Cyan
         foreach ($x in (Get-PrinterFindings $target.Name)) { [void]$findings.Add($x) }

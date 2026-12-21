@@ -84,12 +84,12 @@ function New-FullReport([switch]$CheckWU) {
         $tip = if ($up.FastStartup) { ' ("시스템 종료"가 아니라 "다시 시작"을 해야 초기화됩니다)' } else { '' }
         Add-Issue 'warn' '속도' "PC를 $($up.Text) 동안 재부팅하지 않았습니다 → 재부팅 권장$tip"
     }
-    if ($ram.Pct -ge 85) { Add-Issue 'bad' '속도' "메모리 사용률 $($ram.Pct)% → 메뉴 2번으로 안 쓰는 프로그램 종료" }
+    if ($ram.Pct -ge 85) { Add-Issue 'bad' '속도' "메모리 사용률 $($ram.Pct)% → 메뉴 2-1로 안 쓰는 프로그램 종료" }
     elseif ($ram.Pct -ge 70) { Add-Issue 'warn' '속도' "메모리 사용률 $($ram.Pct)%" }
     if ($cpu -ge 80) { Add-Issue 'warn' '속도' "CPU 사용률이 높습니다 ($cpu%). 아래 '실행 중인 프로그램'에서 원인 확인" }
-    if ($onStart -ge 10) { Add-Issue 'warn' '속도' "켜진 시작 프로그램 ${onStart}개 → 메뉴 3번으로 줄이면 부팅이 빨라집니다" }
-    if ($tempTotal -ge 1GB) { Add-Issue 'warn' '속도' "정리 가능한 임시 파일 $(Format-Size $tempTotal) → 메뉴 4번" }
-    foreach ($d in @($drives | Where-Object { $_._Level })) { Add-Issue $d._Level '디스크' "$($d.Drive) 드라이브 여유 공간 부족 ($($d.Free), $($d.FreePct)) → 메뉴 16번으로 큰 폴더 확인, 18번으로 업데이트 찌꺼기 정리" }
+    if ($onStart -ge 10) { Add-Issue 'warn' '속도' "켜진 시작 프로그램 ${onStart}개 → 메뉴 2-2로 줄이면 부팅이 빨라집니다" }
+    if ($tempTotal -ge 1GB) { Add-Issue 'warn' '속도' "정리 가능한 임시 파일 $(Format-Size $tempTotal) → 메뉴 2-3" }
+    foreach ($d in @($drives | Where-Object { $_._Level })) { Add-Issue $d._Level '디스크' "$($d.Drive) 드라이브 여유 공간 부족 ($($d.Free), $($d.FreePct)) → 메뉴 3-3으로 큰 폴더 확인, 3-5로 업데이트 찌꺼기 정리" }
 
     foreach ($d in @($disks | Where-Object { $_._Level -eq 'bad' -or $_._Level -eq 'warn' })) { Add-Issue $d._Level '하드웨어' "디스크 '$($d.Name)': $($d.Judge)" }
     if ($raminfo.Total -gt 0 -and $raminfo.Total -le 8GB) {
@@ -98,8 +98,8 @@ function New-FullReport([switch]$CheckWU) {
         if ($os.Is64 -or $raminfo.Total -lt 3GB) { Add-Issue 'warn' '하드웨어' "메모리 $($raminfo.TotalText) → $want 이상으로 늘리면 빨라집니다$slotTip" }
     }
     foreach ($b in @($battery | Where-Object { $_._Level -eq 'bad' -or $_._Level -eq 'warn' })) { Add-Issue $b._Level '하드웨어' "배터리 수명 $($b.Health) ($($b.Judge))" }
-    if ($crash.BSOD) { Add-Issue 'bad' '하드웨어' "최근 $($crash.Days)일 동안 블루스크린 $($crash.BSOD)번 → 메뉴 17번 시스템 파일 검사 권장" }
-    foreach ($o in @($opt | Where-Object { $_.K -eq '전원 옵션' -and $_.V -like '*절전 모드라*' })) { Add-Issue 'warn' '속도' "데스크톱인데 전원 옵션이 절전 모드입니다 → 메뉴 14번 빠른 최적화" }
+    if ($crash.BSOD) { Add-Issue 'bad' '하드웨어' "최근 $($crash.Days)일 동안 블루스크린 $($crash.BSOD)번 → 메뉴 3-4 시스템 파일 검사 권장" }
+    foreach ($o in @($opt | Where-Object { $_.K -eq '전원 옵션' -and $_.V -like '*절전 모드라*' })) { Add-Issue 'warn' '속도' "데스크톱인데 전원 옵션이 절전 모드입니다 → 메뉴 3-1 빠른 최적화" }
     if ($crash.Power) { Add-Issue 'warn' '하드웨어' "최근 $($crash.Days)일 동안 비정상 종료 $($crash.Power)번" }
 
     if ($sec.OsSupport.Level -eq 'bad' -or $sec.OsSupport.Level -eq 'warn') { Add-Issue $sec.OsSupport.Level '보안' $sec.OsSupport.Text }
@@ -113,16 +113,16 @@ function New-FullReport([switch]$CheckWU) {
 
     if (@($net | Where-Object { $_.Gateway }).Count -eq 0) { Add-Issue 'bad' '네트워크' '기본 게이트웨이가 있는 네트워크가 없습니다 (네트워크 연결 확인).' }
 
-    if (-not $spooler.Running) { Add-Issue 'bad' '프린터' "인쇄 스풀러가 실행 중이 아닙니다 (상태: $($spooler.Status)) → 메뉴 8번" }
-    if ($spooler.SpoolFiles -gt 0) { Add-Issue 'warn' '프린터' "스풀 폴더에 대기 파일 $($spooler.SpoolFiles)개: 인쇄가 막혀 있으면 메뉴 8번" }
-    foreach ($p in @($printers | Where-Object { $_.Ping -eq '응답 없음' })) { Add-Issue 'bad' '프린터' "'$($p.Name)' ($($p.Address))가 네트워크에서 응답하지 않습니다 → 메뉴 21번 인쇄 문제 진단" }
-    foreach ($p in @($printers | Where-Object { $_.Status -like '오프라인*' -or $_.Status -eq '중지됨' })) { Add-Issue 'bad' '프린터' "'$($p.Name)' 상태: $($p.Status) → 메뉴 21번 인쇄 문제 진단" }
+    if (-not $spooler.Running) { Add-Issue 'bad' '프린터' "인쇄 스풀러가 실행 중이 아닙니다 (상태: $($spooler.Status)) → 메뉴 4-6" }
+    if ($spooler.SpoolFiles -gt 0) { Add-Issue 'warn' '프린터' "스풀 폴더에 대기 파일 $($spooler.SpoolFiles)개: 인쇄가 막혀 있으면 메뉴 4-6" }
+    foreach ($p in @($printers | Where-Object { $_.Ping -eq '응답 없음' })) { Add-Issue 'bad' '프린터' "'$($p.Name)' ($($p.Address))가 네트워크에서 응답하지 않습니다 → 메뉴 4-1 인쇄 문제 진단" }
+    foreach ($p in @($printers | Where-Object { $_.Status -like '오프라인*' -or $_.Status -eq '중지됨' })) { Add-Issue 'bad' '프린터' "'$($p.Name)' 상태: $($p.Status) → 메뉴 4-1 인쇄 문제 진단" }
     $old = @($drivers | Where-Object { $_._Level -eq 'bad' })
     if ($old.Count) { Add-Issue 'bad' '프린터' "오래된 프린터 드라이버 $($old.Count)개: $(Join-Names $old 'Name')" }
     $generic = @($drivers | Where-Object { $_._Level -eq 'warn' -and ($_.Judge -like 'Windows 내장*' -or $_.Judge -like 'Windows 범용*') })
-    if ($generic.Count) { Add-Issue 'warn' '프린터' "범용/내장 드라이버 사용: $(Join-Names $generic 'UsedBy') → 제조사 드라이버 권장 (메뉴 5번)" }
+    if ($generic.Count) { Add-Issue 'warn' '프린터' "범용/내장 드라이버 사용: $(Join-Names $generic 'UsedBy') → 제조사 드라이버 권장 (메뉴 4-4)" }
     $wsd = @($printers | Where-Object { $_.Type -eq '네트워크(WSD)' })
-    if ($wsd.Count) { Add-Issue 'warn' '프린터' "WSD 연결: $(Join-Names $wsd 'Name') → 고정 IP 포트로 바꾸면 안정적 (메뉴 7번)" }
+    if ($wsd.Count) { Add-Issue 'warn' '프린터' "WSD 연결: $(Join-Names $wsd 'Name') → 고정 IP 포트로 바꾸면 안정적 (메뉴 4-5)" }
     if (@($problems | Where-Object { $_._Level -eq 'bad' }).Count) { Add-Issue 'bad' '장치' "프린터/USB 관련 문제 장치가 있습니다 (아래 '문제 있는 장치')" }
     if ($wu.Ok -and @($wu.Items).Count) { Add-Issue 'warn' '프린터' "Windows Update에 드라이버 업데이트 $(@($wu.Items).Count)개" }
 

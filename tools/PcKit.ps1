@@ -102,7 +102,53 @@ function Show-Dashboard {
     if ($c -and $c.Company) { Write-Host "  고객: $($c.Company) $($c.Person)" -ForegroundColor DarkGray }
 }
 
-while ($true) {
+# ---------------------------------------------------------------- 메뉴
+# 분류(큰 메뉴) → 하위 메뉴. "4-1" 또는 "41"처럼 입력하면 하위 메뉴를 건너뛰고 바로 실행합니다.
+function Invoke-FullReportMenu {
+    $wuAns = Read-Host ' Windows Update에서 드라이버 업데이트도 확인할까요? 인터넷 필요, 최대 2분 (Y/N)'
+    [void](New-FullReport -CheckWU:(Test-Yes $wuAns))
+}
+function Open-ReportFolder { Initialize-Dir $ReportDir; Start-Process explorer.exe "`"$ReportDir`"" }
+
+function New-MenuItem([string]$title, [string]$action, [bool]$pause = $true) { New-Obj @{ Title = $title; Action = $action; Pause = $pause } }
+
+$MainMenu = @(
+    (New-Obj @{ Title = '전체 점검 보고서';   Hint = '작업 전후 비교 포함';                                Action = 'Invoke-FullReportMenu'; Items = @() }),
+    (New-Obj @{ Title = '속도 개선';          Hint = '프로그램 종료 · 시작 프로그램 · 임시 파일';            Action = ''; Items = @(
+        (New-MenuItem '메모리 많이 쓰는 프로그램 종료' 'Invoke-ProcessCleanup'),
+        (New-MenuItem '시작 프로그램 관리 (끄기 / 다시 켜기)' 'Invoke-StartupManager' $false),
+        (New-MenuItem '임시 파일 정리' 'Invoke-TempCleanup')) }),
+    (New-Obj @{ Title = '최적화';             Hint = '빠른 최적화 · 큰 폴더 · 시스템 파일 검사 · 되돌리기';  Action = ''; Items = @(
+        (New-MenuItem '빠른 최적화 (한 번에, 되돌리기 가능)' 'Invoke-QuickOptimize'),
+        (New-MenuItem '최적화 골라서 하기 (조각 모음 포함)' 'Invoke-OptimizeMenu'),
+        (New-MenuItem '큰 폴더·파일 찾기 (보여 주기만)' 'Find-BigFolders'),
+        (New-MenuItem '시스템 파일 검사·복구 (15~40분)' 'Invoke-SystemFileCheck'),
+        (New-MenuItem 'Windows 업데이트 찌꺼기 정리' 'Invoke-ComponentCleanup'),
+        (New-MenuItem '최적화 되돌리기' 'Invoke-OptimizeUndo')) }),
+    (New-Obj @{ Title = '프린터';             Hint = '자동 진단 · 테스트 인쇄 · 찾기 · 설치 · 막힘 해결';    Action = ''; Items = @(
+        (New-MenuItem '인쇄 문제 자동 진단 ("인쇄가 안 돼요")' 'Invoke-PrintDiagnosis'),
+        (New-MenuItem '테스트 페이지 인쇄 (결과 확인)' 'Invoke-TestPrint'),
+        (New-MenuItem '네트워크 프린터 찾기 (모델·잔량)' 'Invoke-PrinterFinder'),
+        (New-MenuItem '프린터 설치 마법사 (IP + 드라이버)' 'Invoke-PrinterInstall'),
+        (New-MenuItem '연결 방식 바꾸기 (WSD → 고정 IP)' 'Invoke-PrinterPortChange'),
+        (New-MenuItem '인쇄 막힘 해결 (스풀러 재시작 + 대기열 비우기)' 'Repair-Spooler'),
+        (New-MenuItem 'Windows 프린터 설정 열기' 'Open-PrinterSettings')) }),
+    (New-Obj @{ Title = '고객';               Hint = '고객 정보 · 작업 확인서';                              Action = ''; Items = @(
+        (New-MenuItem '고객 정보 입력' 'Set-CustomerInfo'),
+        (New-MenuItem '고객용 작업 확인서 만들기 (인쇄 / PDF)' 'New-CustomerReport')) }),
+    (New-Obj @{ Title = '복원 지점 만들기';   Hint = '정리 작업 전 권장';                                    Action = 'New-RestorePoint'; Items = @() }),
+    (New-Obj @{ Title = '보고서 폴더 열기';   Hint = '';                                                     Action = 'Open-ReportFolder'; Items = @() })
+)
+
+# 한글은 화면에서 두 칸을 차지하므로 칸 수를 직접 세어 줄을 맞춥니다.
+function Get-DisplayWidth([string]$s) {
+    $w = 0
+    foreach ($ch in $s.ToCharArray()) { if ([int]$ch -ge 0x1100) { $w += 2 } else { $w += 1 } }
+    return $w
+}
+function Format-Pad([string]$s, [int]$width) { return $s + (' ' * [math]::Max(1, $width - (Get-DisplayWidth $s))) }
+
+function Show-Header {
     Clear-Host
     $admin = if (Test-Admin) { '예' } else { '아니요 (일부 기능 제한)' }
     Write-Host '==================================================' -ForegroundColor DarkCyan
@@ -112,65 +158,70 @@ while ($true) {
     Write-Host "  저장 위치: $DataRoot" -ForegroundColor DarkGray
     Show-Dashboard
     Write-Host ''
-    Write-Host '  [점검]' -ForegroundColor Cyan
-    Write-Host '    1. 전체 점검 보고서 (작업 전후 비교 포함)'
-    Write-Host '  [속도 개선]' -ForegroundColor Cyan
-    Write-Host '    2. 메모리 많이 쓰는 프로그램 종료'
-    Write-Host '    3. 시작 프로그램 관리 (끄기 / 다시 켜기)'
-    Write-Host '    4. 임시 파일 정리'
-    Write-Host '  [프린터]' -ForegroundColor Cyan
-    Write-Host '    5. 프린터 설치 마법사 (IP로 설치 + 테스트 인쇄)'
-    Write-Host '    6. 네트워크 프린터 찾기 (모델·토너 잔량)'
-    Write-Host '    7. 프린터 연결 방식 바꾸기 (WSD → 고정 IP)'
-    Write-Host '    8. 인쇄 막힘 해결 (스풀러 재시작 + 대기열 비우기)'
-    Write-Host '    9. Windows 프린터 설정 열기'
-    Write-Host '   20. 테스트 페이지 인쇄 (결과 확인)'
-    Write-Host '   21. 인쇄 문제 자동 진단 ("인쇄가 안 돼요")'
-    Write-Host '  [고객]' -ForegroundColor Cyan
-    Write-Host '   10. 고객 정보 입력'
-    Write-Host '   11. 고객용 작업 확인서 만들기 (인쇄 / PDF)'
-    Write-Host '  [안전 / 기타]' -ForegroundColor Cyan
-    Write-Host '   12. 복원 지점 만들기 (정리 작업 전 권장)'
-    Write-Host '   13. 보고서 폴더 열기'
-    Write-Host '  [최적화] (모두 되돌리기 가능)' -ForegroundColor Cyan
-    Write-Host '   14. 빠른 최적화 (한 번에)'
-    Write-Host '   15. 최적화 골라서 하기 (조각 모음 포함)'
-    Write-Host '   16. 큰 폴더·파일 찾기 (보여 주기만)'
-    Write-Host '   17. 시스템 파일 검사·복구 (15~40분)'
-    Write-Host '   18. Windows 업데이트 찌꺼기 정리'
-    Write-Host '   19. 최적화 되돌리기'
-    Write-Host '    0. 종료'
-    Write-Host ''
-    $choice = ([string](Read-Host '  번호를 고르세요')).Trim()
-    $pause = $true
+}
 
-    switch ($choice) {
-        '1'  { $wuAns = Read-Host ' Windows Update에서 드라이버 업데이트도 확인할까요? 인터넷 필요, 최대 2분 (Y/N)'; [void](New-FullReport -CheckWU:(Test-Yes $wuAns)) }
-        '2'  { Invoke-ProcessCleanup }
-        '3'  { Invoke-StartupManager; $pause = $false }
-        '4'  { Invoke-TempCleanup }
-        '5'  { Invoke-PrinterInstall }
-        '6'  { Invoke-PrinterFinder }
-        '7'  { Invoke-PrinterPortChange }
-        '8'  { Repair-Spooler }
-        '9'  { Open-PrinterSettings }
-        '10' { Set-CustomerInfo }
-        '11' { New-CustomerReport }
-        '12' { New-RestorePoint }
-        '13' { Initialize-Dir $ReportDir; Start-Process explorer.exe "`"$ReportDir`"" }
-        '14' { Invoke-QuickOptimize }
-        '15' { Invoke-OptimizeMenu }
-        '16' { Find-BigFolders }
-        '17' { Invoke-SystemFileCheck }
-        '18' { Invoke-ComponentCleanup }
-        '19' { Invoke-OptimizeUndo }
-        '20' { Invoke-TestPrint }
-        '21' { Invoke-PrintDiagnosis }
-        '0'  { exit }
-        default { Write-Host ' 잘못된 번호입니다.' -ForegroundColor Red }
-    }
-    if ($pause) {
+function Invoke-MenuAction($item) {
+    if (-not (Get-Command $item.Action -ErrorAction SilentlyContinue)) { Write-Host " 기능을 찾지 못했습니다: $($item.Action)" -ForegroundColor Red; return $true }
+    & $item.Action | Out-Host      # 기능이 내보낸 값은 화면에만 (아래 반환값과 섞이지 않게)
+    $p = $true
+    if ($null -ne $item.PSObject.Properties['Pause']) { $p = [bool]$item.Pause }
+    return $p
+}
+
+function Wait-Enter([string]$where) {
+    Write-Host ''
+    [void](Read-Host " 엔터를 누르면 $where 돌아갑니다")
+}
+
+function Show-SubMenu([int]$catNo, $cat) {
+    while ($true) {
+        Show-Header
+        Write-Host "  [$catNo. $($cat.Title)]" -ForegroundColor Cyan
+        $items = @($cat.Items)
+        for ($i = 0; $i -lt $items.Count; $i++) { Write-Host ('    {0}. {1}' -f ($i + 1), $items[$i].Title) }
+        Write-Host '    0. 처음 메뉴로' -ForegroundColor DarkGray
         Write-Host ''
-        [void](Read-Host ' 엔터를 누르면 메뉴로 돌아갑니다')
+        $c = ([string](Read-Host '  번호를 고르세요')).Trim()
+        if ($c -eq '0' -or $c -eq '') { return }
+        if ($c -match '^\d+$' -and [int]$c -ge 1 -and [int]$c -le $items.Count) {
+            Write-Host ''
+            if (Invoke-MenuAction $items[[int]$c - 1]) { Wait-Enter "'$($cat.Title)' 메뉴로" }
+        } else { Write-Host ' 잘못된 번호입니다.' -ForegroundColor Red; Start-Sleep -Milliseconds 800 }
     }
+}
+
+while ($true) {
+    Show-Header
+    for ($i = 0; $i -lt $MainMenu.Count; $i++) {
+        $m = $MainMenu[$i]
+        $arrow = if (@($m.Items).Count) { '▶ ' } else { '   ' }   # ▶는 한글 콘솔에서 두 칸
+        Write-Host ('  {0}. ' -f ($i + 1)) -NoNewline
+        Write-Host (Format-Pad $m.Title 18) -NoNewline -ForegroundColor White
+        Write-Host "$arrow$($m.Hint)" -ForegroundColor DarkGray
+    }
+    Write-Host '  0. 종료'
+    Write-Host ''
+    Write-Host '  바로가기: "4-1"처럼 입력하면 하위 메뉴를 건너뜁니다 (예: 4-1 인쇄 문제 진단)' -ForegroundColor DarkGray
+    $choice = ([string](Read-Host '  번호를 고르세요')).Trim()
+    if ($choice -eq '0') { exit }
+
+    if ($choice -match '^(\d)\s*[-. ]?\s*(\d+)$' -and [int]$Matches[1] -ge 1 -and [int]$Matches[1] -le $MainMenu.Count) {
+        # 바로가기 (4-1, 41)
+        $cat = $MainMenu[[int]$Matches[1] - 1]; $n = [int]$Matches[2]
+        $items = @($cat.Items)
+        if ($n -ge 1 -and $n -le $items.Count) {
+            Write-Host ''
+            Write-Host " [$($cat.Title) > $($items[$n - 1].Title)]" -ForegroundColor Cyan
+            if (Invoke-MenuAction $items[$n - 1]) { Wait-Enter '처음 메뉴로' }
+            continue
+        }
+    }
+    if ($choice -match '^\d$' -and [int]$choice -ge 1 -and [int]$choice -le $MainMenu.Count) {
+        $m = $MainMenu[[int]$choice - 1]
+        if (@($m.Items).Count) { Show-SubMenu ([int]$choice) $m }
+        else { Write-Host ''; if (Invoke-MenuAction $m) { Wait-Enter '처음 메뉴로' } }
+        continue
+    }
+    Write-Host ' 잘못된 번호입니다.' -ForegroundColor Red
+    Start-Sleep -Milliseconds 800
 }

@@ -228,7 +228,7 @@ function Optimize-Disk([switch]$Quick) {
         $a = Read-Host "  $drive 드라이브가 SSD인가요? (Y = SSD, N = 하드디스크, 엔터 = 건너뛰기)"
         if (Test-Yes $a) { $media = 'SSD' } elseif ($a -match '^\s*[Nnㅜ]') { $media = 'HDD' }
     }
-    if (-not $media) { Write-OptSkip "디스크 최적화: $drive 디스크 종류를 알 수 없어 건너뜁니다 (메뉴 15번에서 직접 고를 수 있음)."; return }
+    if (-not $media) { Write-OptSkip "디스크 최적화: $drive 디스크 종류를 알 수 없어 건너뜁니다 (메뉴 3-2에서 직접 고를 수 있음)."; return }
 
     if ($media -eq 'SSD') {
         if ($os.IsWin8Up) {
@@ -250,7 +250,7 @@ function Optimize-Disk([switch]$Quick) {
         return
     }
 
-    if ($Quick) { Write-OptSkip '하드디스크 조각 모음은 오래 걸려서 빠른 최적화에서 뺐습니다 (메뉴 15번에서 실행).'; return }
+    if ($Quick) { Write-OptSkip '하드디스크 조각 모음은 오래 걸려서 빠른 최적화에서 뺐습니다 (메뉴 3-2에서 실행).'; return }
     Write-Host "  하드디스크 조각 모음은 30분~몇 시간 걸릴 수 있습니다. 그동안 PC를 써도 되지만 느릴 수 있습니다." -ForegroundColor Yellow
     if (-not (Test-Yes (Read-Host '  시작할까요? (Y/N)'))) { Write-OptSkip '조각 모음 취소'; return }
     $t0 = Get-Date
@@ -350,7 +350,7 @@ function Invoke-QuickOptimize {
     if (-not (Test-AdminOrWarn)) { return }
     $win10 = Test-Win10Up
     Write-Host ''
-    Write-Host ' 빠른 최적화 - 아래 항목을 한 번에 적용합니다 (모두 되돌리기 가능, 메뉴 19번)' -ForegroundColor White
+    Write-Host ' 빠른 최적화 - 아래 항목을 한 번에 적용합니다 (모두 되돌리기 가능, 메뉴 3-6)' -ForegroundColor White
     Write-Host '   - 전원 옵션: 데스크톱은 고성능 (노트북은 절전 모드일 때만 균형 조정으로)'
     Write-Host '   - USB·네트워크 카드 절전 끄기 (프린터·인터넷 끊김 방지)'
     Write-Host '   - 시각 효과 줄이기 (글꼴 다듬기는 유지)'
@@ -372,7 +372,7 @@ function Invoke-QuickOptimize {
     if ($win10) { Disable-WindowsAds; Disable-DeliveryUpload }
     Write-Host ''
     Write-Host ' 끝났습니다. 일부는 로그아웃하거나 재부팅하면 완전히 적용됩니다.' -ForegroundColor Green
-    Write-Host ' 원래대로 돌리려면 메뉴 19번 "최적화 되돌리기"를 쓰세요.' -ForegroundColor DarkGray
+    Write-Host ' 원래대로 돌리려면 메뉴 3-6 "최적화 되돌리기"를 쓰세요.' -ForegroundColor DarkGray
 }
 
 function Invoke-OptimizeMenu {
@@ -396,7 +396,7 @@ function Invoke-OptimizeMenu {
     Write-Host ''
     foreach ($n in $nums) { & $items[$n - 1][1] }
     Write-Host ''
-    Write-Host ' 원래대로 돌리려면 메뉴 19번 "최적화 되돌리기"를 쓰세요.' -ForegroundColor DarkGray
+    Write-Host ' 원래대로 돌리려면 메뉴 3-6 "최적화 되돌리기"를 쓰세요.' -ForegroundColor DarkGray
 }
 
 function Invoke-OptimizeUndo {
@@ -469,7 +469,7 @@ function Invoke-SystemFileCheck {
 function Invoke-ComponentCleanup {
     if (-not (Test-AdminOrWarn)) { return }
     $os = Get-OsInfo
-    if ($os.IsXP) { Write-Host ' Windows XP는 지원하지 않습니다. 메뉴 4번 임시 파일 정리를 쓰세요.' -ForegroundColor Yellow; return }
+    if ($os.IsXP) { Write-Host ' Windows XP는 지원하지 않습니다. 메뉴 2-3 임시 파일 정리를 쓰세요.' -ForegroundColor Yellow; return }
     Write-Host ''
     Write-Host ' 설치가 끝난 오래된 Windows 업데이트 파일을 정리합니다. 보통 1~10GB가 확보되고 10~30분 걸립니다.' -ForegroundColor White
     Write-Host ' 주의: 정리 뒤에는 이미 설치된 업데이트를 제거(되돌리기)할 수 없게 될 수 있습니다.' -ForegroundColor Yellow
@@ -506,7 +506,7 @@ function Get-FolderNote([string]$path) {
     if ($rest -match '^(Windows|ProgramData|System Volume Information|Recovery)(\\|$)') { return '시스템 - 직접 지우지 마세요' }
     if ($rest -match '^Program Files( \(x86\))?(\\|$)') { return '설치된 프로그램 - 안 쓰면 고객이 프로그램 제거' }
     if ($rest -match '^\$Recycle\.Bin') { return '휴지통 - 고객 확인 후 비우기' }
-    if ($rest -match '\\(AppData\\Local|Local Settings)\\Temp$') { return '임시 파일 - 메뉴 4번으로 정리' }
+    if ($rest -match '\\(AppData\\Local|Local Settings)\\Temp$') { return '임시 파일 - 메뉴 2-3으로 정리' }
     if ($rest -match '\\(AppData|Application Data|Local Settings)(\\|$)') { return '프로그램 데이터 (캐시 등) - 프로그램 설정에서 정리' }
     if ($rest -match '\\(Downloads|Desktop|Documents|Videos|Pictures|Music|My Documents|바탕 화면|다운로드)(\\|$)') { return '고객 파일 - 고객 확인 후 정리' }
     return ''
