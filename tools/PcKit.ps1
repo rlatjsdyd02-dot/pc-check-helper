@@ -125,6 +125,7 @@ while ($true) {
     Write-Host '    8. 인쇄 막힘 해결 (스풀러 재시작 + 대기열 비우기)'
     Write-Host '    9. Windows 프린터 설정 열기'
     Write-Host '   20. 테스트 페이지 인쇄 (결과 확인)'
+    Write-Host '   21. 인쇄 문제 자동 진단 ("인쇄가 안 돼요")'
     Write-Host '  [고객]' -ForegroundColor Cyan
     Write-Host '   10. 고객 정보 입력'
     Write-Host '   11. 고객용 작업 확인서 만들기 (인쇄 / PDF)'
@@ -164,6 +165,7 @@ while ($true) {
         '18' { Invoke-ComponentCleanup }
         '19' { Invoke-OptimizeUndo }
         '20' { Invoke-TestPrint }
+        '21' { Invoke-PrintDiagnosis }
         '0'  { exit }
         default { Write-Host ' 잘못된 번호입니다.' -ForegroundColor Red }
     }

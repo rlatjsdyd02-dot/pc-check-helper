@@ -778,3 +778,305 @@ function Invoke-TestPrint {
         [void](Send-PrinterTestPage $x.Name)
     }
 }
+# ---------------------------------------------------------------- 인쇄 문제 자동 진단 (XP ~ 11)
+# 원인을 찾아 보여 주고, 고칠 수 있는 것은 하나씩 물어본 뒤에만 고칩니다.
+
+$PrinterErrorText = @{ 3 = '용지 부족'; 4 = '용지 없음'; 5 = '토너/잉크 부족'; 6 = '토너/잉크 없음'; 7 = '덮개 열림'; 8 = '용지 걸림'; 9 = '오프라인'; 10 = '서비스(점검) 필요'; 11 = '출력함 가득 참' }
+
+function New-Finding([string]$level, [string]$text, [string]$fixLabel = '', $fix = $null, $arg = $null) {
+    New-Obj @{ Level = $level; Text = $text; FixLabel = $fixLabel; Fix = $fix; Arg = $arg }
+}
+
+# 모델 번호(G6000, M404 등)가 겹치면 같은 기종으로 봅니다.
+function Get-ModelTokens([string]$s) {
+    return @([regex]::Matches(([string]$s).ToLower(), '[a-z]*\d+[a-z0-9]*') | ForEach-Object { $_.Value } |
+             Where-Object { ($_.Length -ge 3 -and $_ -match '[a-z]') -or $_.Length -ge 4 })
+}
+function Test-ModelMatch([string]$a, [string]$b) {
+    foreach ($x in (Get-ModelTokens $a)) { foreach ($y in (Get-ModelTokens $b)) { if ($x.StartsWith($y) -or $y.StartsWith($x)) { return $true } } }
+    return $false
+}
+
+function Set-PrinterPortName([string]$name, [string]$port) {
+    if ((Get-OsInfo).IsWin8Up) {
+        try { Set-Printer -Name $name -PortName $port -ErrorAction Stop; return } catch { }
+    }
+    $p = Get-PrinterWmi $name
+    $p.PortName = $port
+    [void]$p.Put()
+}
+
+function Test-VirtualPrinter($p) {
+    return ([string]$p.DriverName -match 'PDF|XPS|OneNote|Fax') -or ([string]$p.PortName -match '^(PORTPROMPT:|nul:|SHRFAX:|XPS|PDF)')
+}
+
+# 네트워크에서 같은 기종을 찾아 새 IP로 연결 (IP가 바뀐 프린터, WSD 프린터용)
+# 조치 블록은 클로저 대신 인자($a)를 받습니다 (GetNewClosure는 이 프로그램의 함수를 못 봄)
+$RelinkFix = {
+        param($a)
+        $name = $a.Name; $drv = $a.Driver
+        $found = @(Find-NetworkPrinters)
+        $hits = @($found | Where-Object { (Test-ModelMatch ([string]$_.Model) $name) -or (Test-ModelMatch ([string]$_.Model) $drv) })
+        $pick = $null
+        if ($hits.Count -eq 1) { $pick = $hits[0]; Write-Host "    찾았습니다: $($pick.IP) ($($pick.Model))" -ForegroundColor Green }
+        elseif ($hits.Count -gt 1) {
+            Write-Host '    같은 기종이 여러 대 있습니다.' -ForegroundColor Yellow
+            $label = Select-FromList @($hits | ForEach-Object { "$($_.IP)  $($_.Model)  시리얼 $($_.Serial)" }) '    연결할 번호'
+            if ($label) { $pick = $hits | Where-Object { $label.StartsWith($_.IP + ' ') } | Select-Object -First 1 }
+        } elseif ($found.Count) {
+            Write-Host '    같은 기종을 찾지 못했습니다. 찾은 프린터:' -ForegroundColor Yellow
+            $label = Select-FromList @($found | ForEach-Object { "$($_.IP)  $($_.Model)" }) '    그래도 연결할 번호 (엔터 = 취소)'
+            if ($label) { $pick = $found | Where-Object { $label.StartsWith($_.IP + ' ') } | Select-Object -First 1 }
+        } else {
+            Write-Host '    네트워크에서 프린터를 찾지 못했습니다. 프린터 전원과 네트워크 연결(케이블·Wi-Fi)을 확인하세요.' -ForegroundColor Yellow
+        }
+        if (-not $pick) { return $false }
+        if (-not (Test-Yes (Read-Host "    '$name'을(를) $($pick.IP)로 연결할까요? (Y/N)"))) { return $false }
+        $newPort = New-TcpIpPort $pick.IP ((-not $pick.Raw) -and $pick.Lpr)
+        Set-PrinterPortName $name $newPort
+        Write-Host "    '$name' → $newPort" -ForegroundColor Green
+        Write-Host '    공유기나 프린터에서 IP를 고정해 두면 다시 바뀌지 않습니다.' -ForegroundColor Yellow
+        return $true
+}
+
+# PC 전체(스풀러, 네트워크, 기본 프린터 설정) 점검
+function Get-PrintSystemFindings {
+    $f = New-Object System.Collections.ArrayList
+    $sp = Get-SpoolerInfo
+    if (-not $sp.Running) {
+        $fix = {
+            if ((Get-SpoolerInfo).StartType -eq 'Disabled') { Set-Service Spooler -StartupType Automatic }
+            Start-Service Spooler -ErrorAction Stop
+            return $true
+        }
+        [void]$f.Add((New-Finding 'bad' "인쇄 스풀러(인쇄 서비스)가 멈춰 있습니다 (상태: $($sp.Status), 시작 유형: $($sp.StartType)) - 모든 인쇄가 안 됩니다" '스풀러 시작 (사용 안 함이면 자동으로 변경)' $fix))
+    } else {
+        [void]$f.Add((New-Finding 'ok' '인쇄 스풀러: 실행 중'))
+        $allJobs = @(Get-Wmi Win32_PrintJob).Count
+        if ($sp.SpoolFiles -gt 0 -and $allJobs -eq 0) {
+            [void]$f.Add((New-Finding 'warn' "스풀 폴더에 주인 없는 파일 $($sp.SpoolFiles)개가 남아 있습니다 (인쇄 막힘 원인일 수 있음)" '인쇄 막힘 해결 실행 (메뉴 8번과 같음)' { Repair-Spooler; return $true }))
+        }
+    }
+    if (@(Get-NetworkInfo | Where-Object { $_.Gateway }).Count -eq 0) {
+        [void]$f.Add((New-Finding 'bad' '이 PC가 네트워크에 연결되어 있지 않습니다 - 네트워크 프린터는 인쇄할 수 없습니다'))
+    }
+    if (Test-Win10Up) {
+        $h = Get-UserHive
+        $key = "$h\Software\Microsoft\Windows NT\CurrentVersion\Windows"
+        $v = Get-RegValue $key 'LegacyDefaultPrinterMode'
+        if ($null -eq $v -or [int]$v -ne 1) {
+            $fix = { param($k) Set-OptReg $k 'LegacyDefaultPrinterMode' 1 'DWord' '기본 프린터 자동 변경 끄기'; return $true }
+            [void]$f.Add((New-Finding 'warn' 'Windows가 기본 프린터를 자동으로 바꾸는 기능이 켜져 있습니다 (마지막에 쓴 프린터가 기본이 되어 엉뚱한 곳으로 인쇄될 수 있음)' '자동 변경 끄기 (메뉴 19번으로 되돌리기 가능)' $fix $key))
+        }
+    }
+    $bad = @(Get-ProblemDevices | Where-Object { $_._Level -eq 'bad' })
+    if ($bad.Count) { [void]$f.Add((New-Finding 'bad' "문제 있는 프린터/USB 장치: $(Join-Names $bad 'Name') ($(Join-Names $bad 'Reason')) - 드라이버를 다시 설치해야 할 수 있습니다")) }
+    return @($f)
+}
+
+# 프린터 한 대 점검
+function Get-PrinterFindings([string]$name) {
+    $f = New-Object System.Collections.ArrayList
+    $p = Get-PrinterWmi $name
+    if (-not $p) { [void]$f.Add((New-Finding 'bad' "'$name' 정보를 읽지 못했습니다.")); return @($f) }
+    $drv = [string]$p.DriverName
+    $virtual = Test-VirtualPrinter $p
+
+    # 1. 프린터 상태 (Windows가 보는 상태)
+    $stateBad = $false
+    if ($p.WorkOffline) {
+        $fix = { param($n) $x = Get-PrinterWmi $n; $x.WorkOffline = $false; [void]$x.Put(); return $true }
+        [void]$f.Add((New-Finding 'bad' '"오프라인으로 프린터 사용"이 켜져 있습니다 - 인쇄물이 대기열에 쌓이기만 합니다' '오프라인 사용 끄기' $fix $name)); $stateBad = $true
+    }
+    $ext = [int]$p.ExtendedPrinterStatus
+    if ($ext -eq 8) {
+        $fix = { param($n) $x = Get-PrinterWmi $n; [void]$x.Resume(); return $true }
+        [void]$f.Add((New-Finding 'bad' '프린터가 "일시 중지" 상태입니다' '인쇄 다시 시작' $fix $name)); $stateBad = $true
+    } elseif ($ext -eq 7 -and -not $p.WorkOffline) {
+        [void]$f.Add((New-Finding 'bad' 'Windows가 프린터를 "오프라인"으로 보고 있습니다 - 프린터 전원과 연결을 확인하세요')); $stateBad = $true
+    } elseif ($ext -eq 9 -or $ext -eq 6) {
+        [void]$f.Add((New-Finding 'bad' '프린터가 오류/중지 상태입니다 - 프린터 화면의 오류 메시지를 확인하세요')); $stateBad = $true
+    }
+    $des = [int]$p.DetectedErrorState
+    if ($PrinterErrorText.ContainsKey($des)) {
+        $lv = if ($des -eq 3 -or $des -eq 5) { 'warn' } else { 'bad' }
+        [void]$f.Add((New-Finding $lv "프린터가 알린 문제: $($PrinterErrorText[$des])")); $stateBad = $true
+    }
+    if (-not $stateBad) { [void]$f.Add((New-Finding 'ok' '프린터 상태: 이상 없음 (Windows 기준)')) }
+    if ($virtual) { [void]$f.Add((New-Finding 'warn' "가상 프린터입니다 ($drv) - 종이로 인쇄되지 않고 파일로 저장됩니다")) }
+
+    # 2. 연결
+    $port = [string]$p.PortName
+    $esc = $port.Replace('\', '\\').Replace("'", "\'")
+    $tcp = Get-Wmi Win32_TCPIPPrinterPort "Name='$esc'" | Select-Object -First 1
+    if ($tcp) {
+        $ip = [string]$tcp.HostAddress
+        $pn = [int]$tcp.PortNumber
+        if (-not $pn) { $pn = if ([int]$tcp.Protocol -eq 2) { 515 } else { 9100 } }
+        Write-Host "  $ip 연결 확인 중..." -ForegroundColor DarkGray
+        $open = Find-OpenPorts @($ip) @($pn) 1500 10
+        if ($open.ContainsKey($ip)) {
+            [void]$f.Add((New-Finding 'ok' "네트워크 연결: $ip 응답함 (인쇄 포트 $pn 열림)"))
+            $snmp = Get-PrinterSnmpInfo $ip
+            if ($snmp) {
+                if ($snmp.Model -and @(Get-ModelTokens $snmp.Model).Count -and @(Get-ModelTokens "$name $drv").Count -and
+                    -not (Test-ModelMatch $snmp.Model $name) -and -not (Test-ModelMatch $snmp.Model $drv)) {
+                    [void]$f.Add((New-Finding 'warn' "이 IP($ip)의 기기는 '$($snmp.Model)'입니다 - 설치된 프린터와 기종이 달라 보입니다 (IP가 다른 기기로 바뀌었을 수 있음)" '네트워크에서 원래 프린터를 찾아 다시 연결 (30초)' $RelinkFix (New-Obj @{ Name = $name; Driver = $drv })))
+                }
+                $hs = Get-SnmpValues $ip @('1.3.6.1.2.1.25.3.2.1.5.1')
+                if ($hs -and $hs.ContainsKey('1.3.6.1.2.1.25.3.2.1.5.1')) {
+                    $d = [int]$hs['1.3.6.1.2.1.25.3.2.1.5.1']
+                    if ($d -eq 5) { [void]$f.Add((New-Finding 'bad' '프린터가 스스로 "작동 불가(down)" 상태라고 알립니다 - 프린터 화면의 오류를 확인하세요')) }
+                    elseif ($d -eq 3) { [void]$f.Add((New-Finding 'warn' '프린터가 "경고" 상태라고 알립니다 (소모품 부족 등) - 프린터 화면을 확인하세요')) }
+                }
+                foreach ($s in @($snmp.Supplies | Where-Object { $_._Level -eq 'bad' -or $_._Level -eq 'warn' })) {
+                    $lv = $s._Level
+                    $note = ''
+                    if ($s.Name -match 'Ink Tank|잉크 ?탱크') { $lv = 'warn'; $note = ' (무한잉크는 실제 탱크 눈금을 확인하세요)' }
+                    [void]$f.Add((New-Finding $lv "소모품: $($s.Name) $($s.Text)$note"))
+                }
+            }
+        } else {
+            $ping = Test-Ping $ip
+            $sub = ($ip.Split('.')[0..2]) -join '.'
+            $other = if (-not (Get-LocalSubnets).ContainsKey($sub)) { ' (이 PC와 다른 네트워크 대역입니다)' } else { '' }
+            if ($ping) {
+                [void]$f.Add((New-Finding 'bad' "$ip 는 응답하지만 인쇄 포트($pn)가 닫혀 있습니다 - 이 IP를 다른 기기가 쓰고 있을 수 있습니다$other" '네트워크에서 프린터를 찾아 다시 연결 (30초)' $RelinkFix (New-Obj @{ Name = $name; Driver = $drv })))
+            } else {
+                [void]$f.Add((New-Finding 'bad' "프린터($ip)가 응답하지 않습니다$other - 프린터가 꺼졌거나 IP가 바뀌었을 수 있습니다" '네트워크에서 프린터를 찾아 새 IP로 연결 (30초)' $RelinkFix (New-Obj @{ Name = $name; Driver = $drv })))
+            }
+        }
+    } elseif ($port -like 'WSD*') {
+        [void]$f.Add((New-Finding 'warn' 'WSD 방식으로 연결되어 있습니다 - 자주 끊기는 방식이라 고정 IP 연결을 권장합니다' '네트워크에서 찾아 고정 IP로 바꾸기 (30초)' $RelinkFix (New-Obj @{ Name = $name; Driver = $drv })))
+    } elseif ($port -match '^(USB|DOT4)') {
+        $usb = @(Get-Wmi Win32_PnPEntity "DeviceID LIKE 'USBPRINT%'")
+        if ($usb.Count -eq 0) {
+            [void]$f.Add((New-Finding 'bad' 'USB로 연결된 프린터가 감지되지 않습니다 - 케이블, 프린터 전원, 다른 USB 포트를 확인하세요'))
+        } else {
+            $mine = @($usb | Where-Object { (Test-ModelMatch ([string]$_.Name) $name) -or (Test-ModelMatch ([string]$_.Name) $drv) })
+            if ($mine.Count) { [void]$f.Add((New-Finding 'ok' "USB 연결 감지: $(Join-Names $mine 'Name')")) }
+            else { [void]$f.Add((New-Finding 'warn' "USB 프린터($(Join-Names $usb 'Name'))는 연결돼 있지만 이 프린터인지 확실하지 않습니다")) }
+        }
+    } elseif ($name.StartsWith('\\')) {
+        $server = $name.TrimStart('\').Split('\')[0]
+        if (Test-Ping $server) { [void]$f.Add((New-Finding 'ok' "프린터를 공유한 PC($server) 응답함")) }
+        else { [void]$f.Add((New-Finding 'bad' "프린터를 공유한 PC($server)가 응답하지 않습니다 - 그 PC가 켜져 있는지 확인하세요")) }
+    }
+
+    # 3. 드라이버
+    if ($drv -match '^Microsoft (IPP|PCL6|PS|XPS) Class|Class Driver') {
+        [void]$f.Add((New-Finding 'warn' "Windows 범용 드라이버($drv) 사용 중 - 제조사 드라이버로 바꾸면 안정적입니다 (메뉴 5번)"))
+    } elseif (-not $virtual) { [void]$f.Add((New-Finding 'ok' "드라이버: $drv")) }
+
+    # 4. 대기열
+    $jobs = @(Get-PrinterJobs $name)
+    if ($jobs.Count) {
+        $now = Get-Date
+        $ages = @($jobs | ForEach-Object { $t = ConvertFrom-WmiDate $_.TimeSubmitted; if ($t) { ($now - $t).TotalMinutes } })
+        $oldest = if ($ages.Count) { [int](($ages | Measure-Object -Maximum).Maximum) } else { 0 }
+        $err = @($jobs | Where-Object { [string]$_.JobStatus -match 'Error|Offline|Paper|Blocked|Intervention|Deleting|오류|오프라인|용지' })
+        $docs = Limit-Text (Join-Names $jobs 'Document') 80
+        if ($err.Count -or $oldest -ge 5) {
+            $st = if ($err.Count) { ", 상태: $([string]$err[0].JobStatus)" } else { '' }
+            $fix = { param($n) foreach ($j in (Get-PrinterJobs $n)) { $j.PSBase.Scope.Options.EnablePrivileges = $true; [void]$j.Delete() }; return $true }
+            [void]$f.Add((New-Finding 'bad' "대기열에 막힌 문서 $($jobs.Count)개 (가장 오래된 것 ${oldest}분 전$st): $docs" '이 프린터의 대기 문서 취소 (고객에게 먼저 알리기)' $fix $name))
+        } else {
+            [void]$f.Add((New-Finding 'warn' "대기 중인 문서 $($jobs.Count)개 (지금 인쇄 중일 수 있음): $docs"))
+        }
+    } else { [void]$f.Add((New-Finding 'ok' '대기열: 비어 있음')) }
+
+    # 5. 기본 프린터
+    if ($p.Default) { [void]$f.Add((New-Finding 'ok' '기본 프린터로 지정되어 있음')) }
+    elseif (-not $virtual) {
+        $def = Get-Wmi Win32_Printer 'Default=TRUE' | Select-Object -First 1
+        $fix = { param($n) $x = Get-PrinterWmi $n; [void]$x.SetDefaultPrinter(); return $true }
+        if ($def -and (Test-VirtualPrinter $def)) {
+            [void]$f.Add((New-Finding 'warn' "기본 프린터가 '$($def.Name)'(가상 프린터)입니다 - 그냥 인쇄하면 종이 대신 파일 저장 창이 뜹니다" "'$name'을(를) 기본 프린터로" $fix $name))
+        } elseif ($def) {
+            [void]$f.Add((New-Finding 'warn' "기본 프린터가 '$($def.Name)'입니다 - 프로그램에서 프린터를 고르지 않으면 그쪽으로 인쇄됩니다" "'$name'을(를) 기본 프린터로" $fix $name))
+        } else {
+            [void]$f.Add((New-Finding 'warn' '기본 프린터가 없습니다' "'$name'을(를) 기본 프린터로" $fix $name))
+        }
+    }
+    return @($f)
+}
+
+function Write-Findings($findings) {
+    foreach ($lv in 'ok', 'warn', 'bad') {
+        foreach ($x in @($findings | Where-Object { $_.Level -eq $lv })) {
+            $tag = switch ($lv) { 'ok' { '[정상]' } 'warn' { '[주의]' } default { '[문제]' } }
+            $c = switch ($lv) { 'ok' { 'Green' } 'warn' { 'Yellow' } default { 'Red' } }
+            Write-Host "  $tag $($x.Text)" -ForegroundColor $c
+        }
+    }
+}
+
+function Invoke-PrintDiagnosis {
+    Write-Host ''
+    Write-Host ' ===== 인쇄 문제 자동 진단 =====' -ForegroundColor White
+    $list = @(Get-PrinterData)
+    $target = $null
+    if ($list.Count) {
+        for ($i = 0; $i -lt $list.Count; $i++) {
+            $x = $list[$i]
+            $mark = if ($x.Default) { ' ★기본' } else { '' }
+            Write-Host ('  {0}. {1}  [{2}, {3}]{4}' -f ($i + 1), $x.Name, $x.Type, $x.Status, $mark)
+        }
+        $a = Read-Host ' 인쇄가 안 되는 프린터 번호 (엔터 = 기본 프린터)'
+        if (Test-Blank $a) {
+            $target = $list | Where-Object { $_.Default } | Select-Object -First 1
+            $real = @($list | Where-Object { $_.Type -ne '가상/소프트웨어' })
+            if ((-not $target -or $target.Type -eq '가상/소프트웨어') -and $real.Count -eq 1) { $target = $real[0] }
+        } elseif ($a -match '^\d+$' -and [int]$a -ge 1 -and [int]$a -le $list.Count) { $target = $list[[int]$a - 1] }
+        if (-not $target) { Write-Host ' 취소했습니다.'; return }
+    }
+
+    Write-Host ''
+    Write-Host ' PC 점검 중...' -ForegroundColor Cyan
+    $findings = New-Object System.Collections.ArrayList
+    foreach ($x in (Get-PrintSystemFindings)) { [void]$findings.Add($x) }
+    if (-not $target) {
+        [void]$findings.Add((New-Finding 'bad' '설치된 프린터가 없습니다 - 메뉴 6번(찾기) → 5번(설치)'))
+    } else {
+        Write-Host " '$($target.Name)' 점검 중..." -ForegroundColor Cyan
+        foreach ($x in (Get-PrinterFindings $target.Name)) { [void]$findings.Add($x) }
+    }
+
+    Write-Host ''
+    Write-Host ' ----- 진단 결과 -----' -ForegroundColor White
+    Write-Findings $findings
+    $bad = @($findings | Where-Object { $_.Level -eq 'bad' }).Count
+    $warn = @($findings | Where-Object { $_.Level -eq 'warn' }).Count
+    $tname = if ($target) { $target.Name } else { '(프린터 없음)' }
+    Write-WorkLog "인쇄 문제 진단: $tname - 문제 $bad, 주의 $warn"
+
+    $fixes = @(@($findings | Where-Object { $_.Fix -and $_.Level -eq 'bad' }) + @($findings | Where-Object { $_.Fix -and $_.Level -ne 'bad' }))   # 찾은 순서대로, 문제 먼저
+    if ($fixes.Count) {
+        Write-Host ''
+        if (-not (Test-Admin)) { Write-Host ' 관리자 권한이 없어 자동으로 고칠 수 없습니다. 프로그램을 다시 실행해서 권한을 허용하세요.' -ForegroundColor Red }
+        else {
+            Write-Host " 바로 고칠 수 있는 항목 $($fixes.Count)개 - 하나씩 물어봅니다." -ForegroundColor White
+            foreach ($x in $fixes) {
+                Write-Host ''
+                Write-Host "  $($x.Text)" -ForegroundColor $(if ($x.Level -eq 'bad') { 'Red' } else { 'Yellow' })
+                if (-not (Test-Yes (Read-Host "   → $($x.FixLabel)? (Y/N)"))) { continue }
+                try {
+                    $r = & $x.Fix $x.Arg
+                    if (@($r) -contains $false) { Write-Host '   하지 않았습니다.' -ForegroundColor DarkGray }
+                    else { Write-Host '   [완료]' -ForegroundColor Green; Write-WorkLog "인쇄 진단 조치: $($x.FixLabel) ($tname)" }
+                } catch { Write-Host "   [실패] $($_.Exception.Message)" -ForegroundColor Red }
+            }
+        }
+    } elseif ($bad -eq 0 -and $warn -eq 0) {
+        Write-Host ''
+        Write-Host ' PC 쪽에서는 문제를 찾지 못했습니다. 프린터 화면의 오류, 용지, 토너를 직접 확인하세요.' -ForegroundColor Green
+    }
+    if ($bad -gt 0 -and @($findings | Where-Object { $_.Level -eq 'bad' -and -not $_.Fix }).Count) {
+        Write-Host ''
+        Write-Host ' 자동으로 고칠 수 없는 [문제]는 위 안내대로 직접 확인하세요.' -ForegroundColor Yellow
+    }
+    if ($target -and $target.Type -ne '가상/소프트웨어') {
+        Write-Host ''
+        if (Test-Yes (Read-Host ' 테스트 페이지로 확인할까요? (Y/N)')) { [void](Send-PrinterTestPage $target.Name) }
+    }
+}
