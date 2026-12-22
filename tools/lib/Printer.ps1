@@ -618,7 +618,16 @@ function Invoke-PrinterInstall([string]$Ip, [string]$Model) {
     } else {
         $ping = Test-Ping $Ip
         Write-Host ("    프린터가 응답하지 않습니다 (ping: {0}). 전원·케이블·IP를 확인하세요." -f $(if ($ping) { '응답함' } else { '응답 없음' })) -ForegroundColor Yellow
+        $use = Test-IpUse $Ip $null 3
+        if ($use.State -eq 'used' -or $use.State -eq 'conflict') { Write-Host '    [주의] 이 IP는 다른 기기가 쓰고 있을 수 있습니다. 프린터 화면에서 IP를 다시 확인하세요 (빈 IP 찾기: 4-15).' -ForegroundColor Yellow }
         if (-not (Test-Yes (Read-Host '    그래도 RAW(9100)로 설치를 계속할까요? (Y/N)'))) { return }
+    }
+    if ($ports.Count) {
+        if ((Test-IpUse $Ip $null 5).State -eq 'conflict') {
+            Write-Host "    [문제] $Ip 를 두 기기가 같이 쓰고 있습니다 (IP 충돌). 이대로 설치하면 인쇄가 되다 안 되다 합니다." -ForegroundColor Red
+            Write-Host '    프린터에 비어 있는 IP를 준 뒤 설치하는 것이 좋습니다 (빈 IP 찾기: 4-15).' -ForegroundColor Yellow
+            if (-not (Test-Yes (Read-Host '    그래도 이 IP로 설치할까요? (Y/N)'))) { return }
+        }
     }
     if (-not $Model) {
         $snmp = Get-PrinterSnmpInfo $Ip

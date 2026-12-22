@@ -138,6 +138,12 @@ function Get-WifiPrinterFindings([string]$name, [string]$ip) {
         } else { [void]$f.Add((New-Finding 'bad' "PC($($route.Local))와 프린터($ip)가 서로 다른 네트워크입니다 - PC와 프린터를 같은 공유기의 같은 Wi-Fi에 연결하세요 (손님용 Wi-Fi는 안 됨)")) }
     }
 
+    # IP 충돌: 두 기기가 같은 IP에 답하는지
+    if ($route -and $route.Same) {
+        $use = Test-IpUse $ip $route 5
+        if ($use.State -eq 'conflict') { [void]$f.Add((New-Finding 'bad' "IP 충돌: 프린터 IP($ip)를 두 기기가 같이 쓰고 있습니다 (MAC $($use.Macs -join ', ')) - 프린터에 빈 IP를 주세요 (메뉴 4-15)")) }
+    }
+
     # 응답과 안정성: 공유기와 비교하면 어느 쪽이 문제인지 알 수 있습니다.
     Write-Host '  연결 안정성을 재는 중 (약 10초)...' -ForegroundColor DarkGray
     $m = Measure-Link $ip
@@ -285,7 +291,7 @@ function Show-IpFixGuide {
     Write-Host '   → 위 MAC 주소에 위 IP를 넣고 저장. 공유기 비밀번호는 고객에게 직접 입력해 달라고 하세요.'
     Write-Host '  [방법 2] 프린터에서 고정' -ForegroundColor White
     Write-Host '   프린터 화면이나 웹 관리 페이지 → 네트워크 → Wi-Fi → IPv4 → 수동'
-    Write-Host '   → 다른 기기와 겹치지 않는 IP를 써야 하며, 공유기를 바꾸면 다시 설정해야 합니다.'
+    Write-Host '   → 다른 기기와 겹치지 않는 IP를 써야 하며(빈 IP 찾기: 4-15), 공유기를 바꾸면 다시 설정해야 합니다.'
     Write-Host ''
     Write-Host "   1. 공유기 관리 페이지 열기$(if ($gw) { " (http://$gw)" } else { ' (주소를 몰라 열 수 없음)' })"
     Write-Host "   2. 프린터 웹 관리 페이지 열기 (http://$ip)"

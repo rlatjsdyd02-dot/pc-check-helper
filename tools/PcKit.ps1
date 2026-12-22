@@ -1,6 +1,6 @@
 ﻿#requires -version 2.0
 <#
-  PC 점검 도우미 v5.6  (Windows XP ~ 11, 32/64비트, PowerShell 2.0 이상)
+  PC 점검 도우미 v5.7  (Windows XP ~ 11, 32/64비트, PowerShell 2.0 이상)
   - USB: "시작.bat"을 더블클릭 → 보고서와 기록은 USB에 저장
   - 인터넷: 명령어 한 줄(run.ps1) → 보고서와 기록은 고객 PC 바탕화면의 "PC점검도우미" 폴더에 저장
 #>
@@ -15,7 +15,7 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
-$KitVersion     = '5.6'
+$KitVersion     = '5.7'
 $OldDriverYears = 2
 
 $ScriptPath = $MyInvocation.MyCommand.Path
@@ -26,7 +26,7 @@ $DataRoot  = $DataRoot.TrimEnd('\')                   # "E:\" → "E:" (명령�
 $ReportDir = Join-Path $DataRoot '보고서'
 $LogDir    = Join-Path $DataRoot '기록'
 
-foreach ($lib in 'Compat', 'Common', 'SystemInfo', 'Performance', 'Health', 'Security', 'Snmp', 'Printer', 'Customer', 'PrinterRecord', 'ScanFolder', 'PrinterTools', 'NetworkDiag', 'WifiPrinter', 'Optimize', 'Report', 'FinishCheck', 'UsbTools', 'AllInOne', 'EasyText') {
+foreach ($lib in 'Compat', 'Common', 'SystemInfo', 'Performance', 'Health', 'Security', 'Snmp', 'Printer', 'Customer', 'PrinterRecord', 'ScanFolder', 'PrinterTools', 'NetworkDiag', 'WifiPrinter', 'IpCheck', 'Optimize', 'Report', 'FinishCheck', 'UsbTools', 'AllInOne', 'EasyText') {
     . (Join-Path $KitDir "lib\$lib.ps1")
 }
 
@@ -145,7 +145,8 @@ $MainMenu = @(
         (New-MenuItem '프린터 공유 (공유하기 / 공유 프린터 연결)' 'Invoke-PrinterShareMenu'),
         (New-MenuItem '안 쓰는 프린터·드라이버·포트 정리' 'Invoke-PrinterCleanup'),
         (New-MenuItem '설치 마무리 점검 (떠나기 전 확인)' 'Invoke-FinishCheck'),
-        (New-MenuItem 'Wi-Fi 프린터 관리 (끊김·IP 바뀜·공유기 교체)' 'Invoke-WifiPrinterMenu')) }),
+        (New-MenuItem 'Wi-Fi 프린터 관리 (끊김·IP 바뀜·공유기 교체)' 'Invoke-WifiPrinterMenu'),
+        (New-MenuItem 'IP 충돌 확인 (겹치는 IP · 빈 IP 추천)' 'Invoke-IpConflictMenu')) }),
     (New-Obj @{ Title = '네트워크 진단';      Hint = '"인터넷이 안 돼요" - 원인 찾기 + 해결';                 Action = 'Invoke-NetworkDiagnosis'; Items = @() }),
     (New-Obj @{ Title = '고객 · 업무 일지';   Hint = '고객 정보 · 작업 확인서 · 쉬운 결과지 · 업무 일지';         Action = ''; Items = @(
         (New-MenuItem '고객 정보 입력' 'Set-CustomerInfo'),

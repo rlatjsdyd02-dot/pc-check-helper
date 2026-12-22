@@ -90,6 +90,9 @@ function Get-NetworkFindings {
     $static = @($cfg | Where-Object { $_.Gateway -and $_.DHCP -like '수동*' })
     [void]$f.Add((New-Finding 'ok' ("IP: " + ((@($cfg | Where-Object { $_.Gateway } | ForEach-Object { "$($_.IP) ($($_.DHCP))" })) -join ', '))))
 
+    $ev = @(Get-PcIpConflicts)
+    if ($ev.Count) { [void]$f.Add((New-Finding 'warn' "IP 충돌: 이 PC의 IP가 최근 7일 동안 다른 기기와 $($ev.Count)번 겹쳤습니다 (마지막 $($ev[0].TimeGenerated.ToString('M/d HH:mm'))) - IP를 수동으로 넣은 기기가 있는지 확인하세요")) }
+
     # 3. 공유기
     $gwOk = $false
     foreach ($g in $gwList) { if (Test-Ping $g 1500) { $gwOk = $true } }
