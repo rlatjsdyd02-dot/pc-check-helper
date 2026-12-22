@@ -63,7 +63,7 @@ function Invoke-FinishCheck {
     # 2. 연결 방식
     if ([string]$x.Port -like 'WSD*') {
         [void]$rows.Add((New-FinishRow $name '고정 IP 연결' '문제' 'WSD 연결'))
-        Write-Host '       WSD 연결은 나중에 끊길 수 있습니다 → 4-6으로 고정 IP로 바꾸세요.' -ForegroundColor Yellow
+        Write-Host '       WSD 연결은 나중에 끊길 수 있습니다 → 4-6으로 IP 연결로 바꾸세요 (Windows 범용 드라이버면 제조사 드라이버로 4-4에서 새로 설치).' -ForegroundColor Yellow
     } elseif ($x.Address) {
         [void]$rows.Add((Read-FinishAnswer $name '고정 IP 연결' "프린터 IP($($x.Address))가 바뀌지 않게 해 두었나요? (프린터 고정 IP 또는 공유기 예약)" ([string]$x.Address)))
     } else {

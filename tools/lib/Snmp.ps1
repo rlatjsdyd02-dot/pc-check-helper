@@ -47,12 +47,12 @@ function Join-Bytes($arrays) {
     return ,($ms.ToArray())
 }
 
-function New-SnmpGetRequest([string[]]$oids, [string]$community, [int]$version, [int]$reqId) {
+function New-SnmpGetRequest([string[]]$oids, [string]$community, [int]$version, [int]$reqId, [int]$pduTag = 0xA0) {
     $vbs = New-Object System.Collections.ArrayList
     foreach ($o in $oids) {
         [void]$vbs.Add((New-Tlv 0x30 (Join-Bytes @((New-Tlv 0x06 (ConvertTo-BerOid $o)), (New-Tlv 0x05 (New-Object byte[] 0))))))
     }
-    $pdu = New-Tlv 0xA0 (Join-Bytes @(
+    $pdu = New-Tlv $pduTag (Join-Bytes @(
         (New-Tlv 0x02 (ConvertTo-BerInt $reqId)),
         (New-Tlv 0x02 (ConvertTo-BerInt 0)),
         (New-Tlv 0x02 (ConvertTo-BerInt 0)),
@@ -113,13 +113,13 @@ function ConvertFrom-SnmpValue([byte[]]$buf, [int]$tag, [int]$start, [int]$len) 
 }
 
 # 결과: @{ oid = 값 } (없는 항목은 빠짐). 응답이 없으면 $null
-function Invoke-SnmpGet([string]$ip, [string[]]$oids, [string]$community = 'public', [int]$version = 1, [int]$timeout = 1500) {
+function Invoke-SnmpGet([string]$ip, [string[]]$oids, [string]$community = 'public', [int]$version = 1, [int]$timeout = 1500, [int]$pduTag = 0xA0) {
     $udp = New-Object Net.Sockets.UdpClient
     try {
         $udp.Client.ReceiveTimeout = $timeout
         $udp.Connect($ip, 161)
         $reqId = Get-Random -Minimum 1000 -Maximum 2000000000
-        $req = New-SnmpGetRequest $oids $community $version $reqId
+        $req = New-SnmpGetRequest $oids $community $version $reqId $pduTag
         [void]$udp.Send($req, $req.Length)
         $ep = New-Object Net.IPEndPoint ([Net.IPAddress]::Any), 0
         $buf = $udp.Receive([ref]$ep)
@@ -149,6 +149,22 @@ function Invoke-SnmpGet([string]$ip, [string[]]$oids, [string]$community = 'publ
         }
         return $result
     } catch { return @{} }
+}
+
+# 표를 차례로 읽기 (GETNEXT). 결과: @{ 마지막 번호 = 값 }. 응답이 없으면 빈 표
+function Get-SnmpColumn([string]$ip, [string]$oid, [int]$max = 12, [int]$timeout = 1000) {
+    $rows = @{}
+    $cur = $oid
+    for ($i = 0; $i -lt $max; $i++) {
+        $r = Invoke-SnmpGet $ip @($cur) 'public' 1 $timeout 0xA1
+        if ($null -eq $r) { $r = Invoke-SnmpGet $ip @($cur) 'public' 0 $timeout 0xA1 }
+        if ($null -eq $r -or $r.Count -eq 0) { break }
+        $next = [string]@($r.Keys)[0]
+        if (-not $next.StartsWith("$oid.") -or $next -eq $cur) { break }
+        $rows[$next.Substring($oid.Length + 1)] = $r[$next]
+        $cur = $next
+    }
+    return $rows
 }
 
 # v2c로 한 번에 묻고, 응답이 없으면 v1로 하나씩 묻습니다.

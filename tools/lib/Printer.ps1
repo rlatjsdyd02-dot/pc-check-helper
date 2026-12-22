@@ -687,17 +687,7 @@ function Invoke-PrinterPortChange {
     if ($ip -notmatch '^\d{1,3}(\.\d{1,3}){3}$') { Write-Host ' IP 형식이 아닙니다.' -ForegroundColor Red; return }
     Write-Host ' 참고: 공유기가 프린터 IP를 바꾸지 않도록, 프린터나 공유기에서 IP를 고정해 두는 것이 좋습니다.' -ForegroundColor Yellow
     try {
-        $port = New-TcpIpPort $ip $false
-        if ((Get-OsInfo).IsWin8Up) {
-            try { Set-Printer -Name $target.Name -PortName $port -ErrorAction Stop } catch {
-                $p = Get-PrinterWmi $target.Name; $p.PortName = $port; [void]$p.Put()
-            }
-        } else {
-            $p = Get-PrinterWmi $target.Name; $p.PortName = $port; [void]$p.Put()
-        }
-        Write-Host " 완료: '$($target.Name)' → $port" -ForegroundColor Green
-        Write-WorkLog "프린터 포트 변경: $($target.Name) $($target.Port) → $port"
-        if (Test-Yes (Read-Host ' 테스트 페이지를 인쇄할까요? (Y/N)')) { [void](Send-PrinterTestPage $target.Name) }
+        if (-not (Switch-PrinterToIp $target.Name $ip)) { Write-Host ' 바꾸지 않았습니다.' }
     } catch { Write-Host " 실패: $($_.Exception.Message)" -ForegroundColor Red }
 }
 
@@ -827,6 +817,35 @@ function Set-PrinterPortName([string]$name, [string]$port) {
     [void]$p.Put()
 }
 
+# Windows 범용 드라이버는 WSD/IPP 연결용이라, IP(9100) 포트로 바꾸면 인쇄가 깨지거나 안 나올 수 있습니다.
+function Test-ClassDriver([string]$driver) { return ($driver -match 'Class Driver') }
+
+# 프린터를 IP 포트로 바꾸기. 테스트 인쇄가 이상하면 원래 포트로 되돌립니다. 반환: 바꿨으면 $true
+function Switch-PrinterToIp([string]$name, [string]$ip, [bool]$useLpr = $false, [bool]$askTest = $true) {
+    $p = Get-PrinterWmi $name
+    $old = [string]$p.PortName
+    if (Test-ClassDriver ([string]$p.DriverName)) {
+        Write-Host "    [주의] 이 프린터는 Windows 범용 드라이버($($p.DriverName))를 씁니다. IP 포트로 바꾸면 인쇄가 깨지거나 안 나올 수 있습니다." -ForegroundColor Yellow
+        Write-Host '    제조사 드라이버를 받아 메뉴 4-4에서 IP로 새로 설치하는 것이 안전합니다.' -ForegroundColor Yellow
+        if (-not (Test-Yes (Read-Host '    그래도 바꿀까요? (Y/N)'))) { return $false }
+    }
+    $port = New-TcpIpPort $ip $useLpr
+    Set-PrinterPortName $name $port
+    Write-Host "    완료: '$name' → $port (전: $old)" -ForegroundColor Green
+    Write-WorkLog "프린터 포트 변경: $name $old → $port"
+    Write-Host '    공유기나 프린터에서 IP를 고정해 두면 다시 바뀌지 않습니다 (4-14의 3번).' -ForegroundColor Yellow
+    if ($askTest -and (Test-Yes (Read-Host '    테스트 페이지를 인쇄할까요? (Y/N)'))) {
+        [void](Send-PrinterTestPage $name)
+        if ($old -ne $port -and ([string](Read-Host '    종이가 제대로 나왔나요? N이면 원래 연결로 되돌립니다 (Y/N)')) -match '^\s*(n|no|아니|ㅜ)') {
+            Set-PrinterPortName $name $old
+            Write-Host "    원래 연결($old)로 되돌렸습니다." -ForegroundColor Yellow
+            Write-WorkLog "프린터 포트 되돌림: $name → $old"
+            return $false
+        }
+    }
+    return $true
+}
+
 function Test-VirtualPrinter($p) {
     return ([string]$p.DriverName -match 'PDF|XPS|OneNote|Fax') -or ([string]$p.PortName -match '^(PORTPROMPT:|nul:|SHRFAX:|XPS|PDF)')
 }
@@ -853,11 +872,7 @@ $RelinkFix = {
         }
         if (-not $pick) { return $false }
         if (-not (Test-Yes (Read-Host "    '$name'을(를) $($pick.IP)로 연결할까요? (Y/N)"))) { return $false }
-        $newPort = New-TcpIpPort $pick.IP ((-not $pick.Raw) -and $pick.Lpr)
-        Set-PrinterPortName $name $newPort
-        Write-Host "    '$name' → $newPort" -ForegroundColor Green
-        Write-Host '    공유기나 프린터에서 IP를 고정해 두면 다시 바뀌지 않습니다.' -ForegroundColor Yellow
-        return $true
+        return (Switch-PrinterToIp $name $pick.IP ((-not $pick.Raw) -and $pick.Lpr) $false)
 }
 
 # PC 전체(스풀러, 네트워크, 기본 프린터 설정) 점검

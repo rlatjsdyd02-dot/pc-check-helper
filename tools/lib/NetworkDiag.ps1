@@ -22,9 +22,27 @@ function Test-DnsOk([string]$name) {
     try { return (@([Net.Dns]::GetHostAddresses($name)).Count -gt 0) } catch { return $false }
 }
 
+# netsh 결과를 줄 단위로. Windows 버전에 따라 UTF-8 또는 한글(949)로 나오므로 직접 구분해 읽습니다.
+function Read-NetshLines([string]$arguments) {
+    try {
+        $si = New-Object Diagnostics.ProcessStartInfo (Join-Path $env:SystemRoot 'System32\netsh.exe'), $arguments
+        $si.UseShellExecute = $false; $si.RedirectStandardOutput = $true; $si.CreateNoWindow = $true
+        $p = [Diagnostics.Process]::Start($si)
+        $ms = New-Object IO.MemoryStream; $buf = New-Object byte[] 4096
+        while (($n = $p.StandardOutput.BaseStream.Read($buf, 0, $buf.Length)) -gt 0) { $ms.Write($buf, 0, $n) }
+        $p.WaitForExit()
+        return @((ConvertFrom-ConsoleBytes $ms.ToArray()) -split "`r?`n")
+    } catch { return @() }
+}
+
+function ConvertFrom-ConsoleBytes([byte[]]$bytes) {
+    try { return (New-Object Text.UTF8Encoding $false, $true).GetString($bytes) }      # UTF-8이 아니면 오류
+    catch { return [Text.Encoding]::GetEncoding([Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage).GetString($bytes) }
+}
+
 function Get-WifiSignal {
     try {
-        foreach ($l in @(& netsh.exe wlan show interfaces 2>$null)) {
+        foreach ($l in @(Read-NetshLines 'wlan show interfaces')) {
             if ([string]$l -match '^\s*(Signal|신호)\s*:\s*(\d+)\s*%') { return [int]$Matches[2] }
         }
     } catch { }
