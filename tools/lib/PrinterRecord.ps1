@@ -544,7 +544,7 @@ function Get-UsageStats($points) {
             }
             $days = ($last.Date - $startDate).TotalDays
             $nowText = if ($s.Waste) { '{0}% 찼음' -f $s.Pct } else { '{0}%' -f $s.Pct }
-            $lv = ''
+            $lv = ''; $due = $null
             if ($days -lt 1) { $txt = '{0}: 지금 {1} (비교할 지난 값이 없거나 그 사이 교체됨)' -f $s.Name, $nowText }
             else {
                 $used = if ($s.Waste) { $s.Pct - $start.Pct } else { $start.Pct - $s.Pct }
@@ -552,14 +552,15 @@ function Get-UsageStats($points) {
                 else {
                     $rate = $used / $days
                     $left = if ($s.Waste) { (100 - $s.Pct) / $rate } else { $s.Pct / $rate }
-                    $when = $last.Date.AddDays($left).ToString('yyyy-MM-dd')
+                    $due = $last.Date.AddDays([math]::Min([double]$left, [double]3650))
+                    $when = $due.ToString('yyyy-MM-dd')
                     $verb = if ($s.Waste) { '참' } else { '사용' }
                     $act = if ($s.Waste) { '통 교체' } else { '교체' }
                     $txt = '{0}: 지금 {1}, 하루 약 {2:N1}% {3} → 약 {4:N0}일 뒤({5}쯤) {6} 예상' -f $s.Name, $nowText, $rate, $verb, $left, $when, $act
                     if ($left -le 14) { $lv = 'bad' } elseif ($left -le 45) { $lv = 'warn' }
                 }
             }
-            [void]$lines.Add((New-Obj @{ Text = $txt; Level = $lv }))
+            [void]$lines.Add((New-Obj @{ Text = $txt; Level = $lv; Name = $s.Name; Waste = $s.Waste; Pct = $s.Pct; When = $due; Days = $days }))
         }
     }
     New-Obj @{ Rows = @($rows); PerDay = $perDay; Supplies = @($lines) }
