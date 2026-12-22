@@ -1,6 +1,6 @@
 ﻿#requires -version 2.0
 <#
-  PC 점검 도우미 v5.9  (Windows XP ~ 11, 32/64비트, PowerShell 2.0 이상)
+  PC 점검 도우미 v6.0  (Windows XP ~ 11, 32/64비트, PowerShell 2.0 이상)
   - USB: "시작.bat"을 더블클릭 → 보고서와 기록은 USB에 저장
   - 인터넷: 명령어 한 줄(run.ps1) → 보고서와 기록은 고객 PC 바탕화면의 "PC점검도우미" 폴더에 저장
 #>
@@ -15,7 +15,7 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
-$KitVersion     = '5.9'
+$KitVersion     = '6.0'
 $OldDriverYears = 2
 
 $ScriptPath = $MyInvocation.MyCommand.Path
@@ -26,7 +26,7 @@ $DataRoot  = $DataRoot.TrimEnd('\')                   # "E:\" → "E:" (명령�
 $ReportDir = Join-Path $DataRoot '보고서'
 $LogDir    = Join-Path $DataRoot '기록'
 
-foreach ($lib in 'Compat', 'Common', 'SystemInfo', 'Performance', 'Health', 'Security', 'Snmp', 'Printer', 'Customer', 'PrinterRecord', 'ScanFolder', 'PrinterTools', 'NetworkDiag', 'WifiPrinter', 'IpCheck', 'Optimize', 'Report', 'FinishCheck', 'UsbTools', 'AllInOne', 'EasyText', 'Guide', 'History') {
+foreach ($lib in 'Compat', 'Common', 'SystemInfo', 'Performance', 'Health', 'Security', 'Snmp', 'Printer', 'Customer', 'PrinterRecord', 'ScanFolder', 'PrinterTools', 'NetworkDiag', 'WifiPrinter', 'IpCheck', 'Optimize', 'Report', 'FinishCheck', 'UsbTools', 'AllInOne', 'EasyText', 'Guide', 'History', 'WrapUp') {
     . (Join-Path $KitDir "lib\$lib.ps1")
 }
 
@@ -237,12 +237,16 @@ while ($true) {
         Write-Host (Format-Pad $m.Title 18) -NoNewline -ForegroundColor White
         Write-Host "$arrow$($m.Hint)" -ForegroundColor DarkGray
     }
+    Write-Host '  F. ' -NoNewline -ForegroundColor Cyan
+    Write-Host (Format-Pad '방문 마무리' 18) -NoNewline -ForegroundColor Cyan
+    Write-Host '★ 떠나기 전: 마무리 점검 · 안내문 · 작업 확인서 · 할 일을 차례대로' -ForegroundColor Cyan
     Write-Host '  0. 종료'
     Write-Host ''
     Write-Host '  바로가기: "4-1"처럼 입력하면 하위 메뉴를 건너뜁니다 (예: 4-1 인쇄 문제 진단)' -ForegroundColor DarkGray
     $choice = ([string](Read-Host '  번호를 고르세요')).Trim()
     if ($choice -eq '0') { exit }
     if ($choice -match '^(a|ㅁ|올인원)$') { Invoke-AllInOne | Out-Host; Wait-Enter '처음 메뉴로'; continue }
+    if ($choice -match '^(f|ㄹ|마무리)$') { Invoke-WrapUp | Out-Host; Wait-Enter '처음 메뉴로'; continue }
 
     if ($choice -match '^(\d)\s*[-. ]?\s*(\d+)$' -and [int]$Matches[1] -ge 1 -and [int]$Matches[1] -le $MainMenu.Count) {
         # 바로가기 (4-1, 41)

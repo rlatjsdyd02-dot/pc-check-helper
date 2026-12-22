@@ -82,6 +82,23 @@ function Add-Todo([string]$company, [string]$text) {
     Save-Todos (@(Get-Todos) + @($new))
 }
 
+# "1,3"처럼 고른 번호를 완료로 바꿈. 잘못된 번호가 있으면 아무것도 바꾸지 않고 $false
+function Complete-Todos($list, [string]$answer) {
+    $list = @($list)
+    if ($answer -notmatch '^\d+([\s,]+\d+)*$') { Write-Host '  번호를 입력하세요 (예: 1 또는 1,3).' -ForegroundColor Red; return $false }
+    $pick = @([regex]::Matches($answer, '\d+') | ForEach-Object { $_.Value } | Select-Object -Unique)
+    $bad = @($pick | Where-Object { $_.Length -gt 4 -or [int]$_ -lt 1 -or [int]$_ -gt $list.Count })
+    if ($bad.Count) { Write-Host "  없는 번호입니다: $($bad -join ', ')" -ForegroundColor Red; return $false }
+    $rows = @(Get-Todos)
+    foreach ($n in $pick) {
+        $t = $list[[int]$n - 1]
+        foreach ($r in $rows) {
+            if (-not $r.Done -and $r.Date -eq $t.Date -and $r.Company -eq $t.Company -and $r.Text -eq $t.Text) { $r.Done = (Get-Date).ToString('yyyy-MM-dd'); Write-Host "  완료: $($r.Text)" -ForegroundColor Green; break }
+        }
+    }
+    Save-Todos $rows
+    return $true
+}
 # 고객사를 입력한 직후: 남겨 둔 할 일을 알려 줍니다.
 function Show-CompanyReminder([string]$company) {
     if (Test-Blank $company) { return }
@@ -148,18 +165,7 @@ function Invoke-TodoMenu {
             if ($co) { Write-Host "  적었습니다. '$co'를 다시 방문해 6-1에 고객사를 넣으면 알려 드립니다." -ForegroundColor Green } else { Write-Host '  적었습니다.' -ForegroundColor Green }
             continue
         }
-        if ($a -notmatch '^\d+([\s,]+\d+)*$') { Write-Host '  번호나 N을 입력하세요.' -ForegroundColor Red; continue }
-        $pick = @([regex]::Matches($a, '\d+') | ForEach-Object { $_.Value } | Select-Object -Unique)
-        $bad = @($pick | Where-Object { $_.Length -gt 4 -or [int]$_ -lt 1 -or [int]$_ -gt $list.Count })
-        if ($bad.Count) { Write-Host "  없는 번호입니다: $($bad -join ', ')" -ForegroundColor Red; continue }
-        $rows = @(Get-Todos)
-        foreach ($n in $pick) {
-            $t = $list[[int]$n - 1]
-            foreach ($r in $rows) {
-                if (-not $r.Done -and $r.Date -eq $t.Date -and $r.Company -eq $t.Company -and $r.Text -eq $t.Text) { $r.Done = (Get-Date).ToString('yyyy-MM-dd'); Write-Host "  완료: $($r.Text)" -ForegroundColor Green; break }
-            }
-        }
-        Save-Todos $rows
+        [void](Complete-Todos $list $a)
     }
 }
 

@@ -42,7 +42,8 @@ function Read-FinishAnswer([string]$printer, [string]$item, [string]$question, [
     }
 }
 
-function Invoke-FinishCheck {
+# -Only: 끝의 문서 질문을 하지 않음 (방문 마무리에서 사용)
+function Invoke-FinishCheck([switch]$Only) {
     Write-Host ''
     Write-Host ' ===== 설치 마무리 점검 =====' -ForegroundColor White
     $name = Select-InstalledPrinter '  점검할 프린터 번호 (엔터 = 취소)'
@@ -107,6 +108,7 @@ function Invoke-FinishCheck {
         Write-Host '  해결한 뒤 다시 점검하면 결과가 새로 바뀝니다.' -ForegroundColor DarkGray
     } else { Write-Host '  모두 확인했습니다.' -ForegroundColor Green }
     Write-WorkLog "설치 마무리 점검: $name (확인 $(@($rows | Where-Object { $_.Result -eq '확인' }).Count), 남은 일 $($left.Count))"
+    if ($Only) { return }
     if (Test-Yes (Read-Host '  이 결과를 넣어 작업 확인서(6-2)를 지금 만들까요? (Y/N)')) { New-CustomerReport }
     if (Test-Yes (Read-Host '  고객에게 드릴 프린터 사용 안내문을 만들까요? (Y/N)')) { New-PrinterGuide $name }
 }
