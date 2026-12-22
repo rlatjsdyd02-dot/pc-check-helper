@@ -1,8 +1,8 @@
 ﻿# 고객 정보 입력과 고객용 1장 보고서
 
 function Get-SettingsPath { Join-Path $DataRoot '설정.txt' }
-function Get-CustomerPath { Join-Path $LogDir ('고객정보_{0}_{1}.txt' -f (Get-DayStamp), $env:COMPUTERNAME) }
-function Get-IssuesPath   { Join-Path $LogDir ('점검요약_{0}_{1}.txt' -f (Get-DayStamp), $env:COMPUTERNAME) }
+function Get-CustomerPath { Get-VisitPath '고객정보' }
+function Get-IssuesPath   { Get-VisitPath '점검요약' }
 
 function Get-CustomerInfo { return (Read-KeyValueFile (Get-CustomerPath)) }
 
@@ -20,6 +20,15 @@ function Set-CustomerInfo {
     Write-Host ' 고객 정보 (보고서에 들어갑니다. 모르는 칸은 엔터로 넘기세요)' -ForegroundColor White
     $tech = Ask '담당 기사 이름' $(if ($settings) { $settings.Tech } else { '' })
     $company = Ask '고객사(상호)' $(if ($old) { $old.Company } else { '' })
+    if ($old -and -not (Test-Blank $old.Company) -and ($company.Trim() -ne ([string]$old.Company).Trim())) {
+        Write-Host ''
+        Write-Host "  지금 기록은 '$($old.Company)' 방문으로 되어 있습니다." -ForegroundColor Yellow
+        Write-Host "   1. 다른 고객입니다 → '$company' 방문을 새로 시작 (앞 기록은 그대로 둠)"
+        Write-Host '   2. 같은 고객입니다 → 이름만 고침'
+        $a = ([string](Read-Host '  번호 (엔터 = 1)')).Trim()
+        if ($a -ne '2') { Start-NewVisit; $old = $null }
+        Write-Host ''
+    }
     $person = Ask '고객 담당자' $(if ($old) { $old.Person } else { '' })
     $place = Ask '설치 장소 (예: 2층 사무실)' $(if ($old) { $old.Place } else { '' })
     $purpose = Ask '방문 목적 (예: 복합기 설치, 인쇄 안 됨)' $(if ($old) { $old.Purpose } else { '' })
@@ -122,17 +131,45 @@ $recHtml
     if (-not $safe) { $safe = $env:COMPUTERNAME }
     $path = Join-Path $ReportDir ('작업확인서_{0}_{1}.html' -f $stamp.ToString('yyyyMMdd_HHmm'), $safe)
     Write-Utf8File $path $html
+    Add-VisitDoc $path
     Write-Host " 저장: $path" -ForegroundColor Green
     Write-Host ' 브라우저에서 "인쇄 / PDF로 저장" 버튼을 누르면 인쇄하거나 PDF로 저장할 수 있습니다.' -ForegroundColor DarkGray
     Write-WorkLog '고객용 보고서(작업 확인서) 생성'
     if (-not $NoOpen) { Start-Process $path }
 }
 
-# ---------------------------------------------------------------- 작업 시간 (그날 이 PC에서 처음 실행한 시각 ~ 지금)
-function Get-WorkStartPath([string]$day = '', [string]$pc = '') {
-    if (-not $day) { $day = Get-DayStamp }
-    if (-not $pc) { $pc = $env:COMPUTERNAME }
-    Join-Path $LogDir ('작업시간_{0}_{1}.txt' -f $day, $pc)
+# ---------------------------------------------------------------- 작업 시간 (이번 방문에서 처음 실행한 시각 ~ 지금)
+function Get-WorkStartPath { Get-VisitPath '작업시간' }
+
+# 방문 번호를 하나 올려서 이후 기록(고객 정보·작업·시간·작업 전 상태)을 모두 새 파일에 씁니다.
+function Start-NewVisit {
+    if ((Get-VisitKey) -match '^(.+_)(\d+)$') { $script:VisitKey = $Matches[1] + ([math]::Max([int]$Matches[2], (Get-LastVisitNo $Matches[1])) + 1) }
+    Save-WorkStart
+    Save-BeforeSnapshot
+    Write-Host '  새 방문을 시작했습니다. 지금부터 기록은 따로 저장됩니다.' -ForegroundColor Green
+}
+
+function Invoke-NewVisit {
+    $c = Get-CustomerInfo
+    $who = if ($c -and $c.Company) { "'$($c.Company)'" } else { '지금' }
+    if (-not (Test-Yes (Read-Host "  $who 방문 기록을 닫고 새 방문을 시작할까요? 앞 기록은 그대로 남습니다 (Y/N)"))) { Write-Host '  취소했습니다.'; return }
+    Start-NewVisit
+    Set-CustomerInfo
+}
+
+# 프로그램을 다시 켰을 때: 이 PC의 마지막 기록이 오래됐으면 이어서 할지 물어봅니다 (재부팅 직후에는 묻지 않음).
+function Resume-Visit {
+    $log = Get-VisitPath '작업기록'
+    if (-not (Test-Path -LiteralPath $log)) { return }
+    $last = (Get-Item -LiteralPath $log).LastWriteTime
+    if (((Get-Date) - $last).TotalHours -lt $VisitGapHours) { return }
+    $c = Get-CustomerInfo
+    $who = if ($c -and $c.Company) { [string]$c.Company } else { '고객 정보 없음' }
+    Write-Host ''
+    Write-Host "  오늘 이 PC에서 작업한 기록이 있습니다: $who (마지막 $($last.ToString('HH:mm')))" -ForegroundColor Yellow
+    Write-Host '   1. 이어서 하기'
+    Write-Host '   2. 새 방문으로 시작 (기록을 따로 저장)'
+    if (([string](Read-Host '  번호 (엔터 = 1)')).Trim() -eq '2') { Start-NewVisit }
 }
 
 function Save-WorkStart {
@@ -166,25 +203,34 @@ function Invoke-DailySummary {
 
     $visits = New-Object System.Collections.ArrayList
     foreach ($lf in $logs) {
-        $pc = $lf.BaseName.Substring(("작업기록_${day}_").Length)
+        $v = ConvertFrom-VisitKey ($lf.BaseName.Substring('작업기록_'.Length))
+        if (-not $v) { continue }
+        $pc = $v.Pc
         $lines = @(Get-Content -LiteralPath $lf.FullName -Encoding UTF8 | Where-Object { $_ })
         $items = @($lines | ForEach-Object { $_ -replace '^\[[0-9:]+\]\s*', '' } | Where-Object { $_ -notmatch '^(작업 전 상태 기록|점검 보고서 생성|고객 정보 입력|고객용 보고서)' })
         $firstT = if ($lines.Count -and $lines[0] -match '^\[(\d\d:\d\d)') { $Matches[1] } else { '' }
         $lastT = if ($lines.Count -and $lines[$lines.Count - 1] -match '^\[(\d\d:\d\d)') { $Matches[1] } else { '' }
-        $ws = Read-KeyValueFile (Get-WorkStartPath $day $pc)
+        $ws = Read-KeyValueFile (Join-Path $LogDir "작업시간_$($v.Key).txt")
         if ($ws -and $ws.Start -match ' (\d\d:\d\d)$') { $firstT = $Matches[1] }
         $mins = $null
-        if ($firstT -and $lastT) { $mins = ([datetime]::ParseExact($lastT, 'HH:mm', $null) - [datetime]::ParseExact($firstT, 'HH:mm', $null)).TotalMinutes }
-        $c = Read-KeyValueFile (Join-Path $LogDir ('고객정보_{0}_{1}.txt' -f $day, $pc))
-        $docs = @(Get-FileItems $ReportDir | Where-Object { $_.Extension -eq '.html' -and $_.Name -like "*${day}_*" -and $_.Name.Contains($pc) } | ForEach-Object { $_.Name })
+        if ($firstT -and $lastT) { $mins = ([datetime]::ParseExact($lastT, 'HH:mm', $null) - [datetime]::ParseExact($firstT, 'HH:mm', $null)).TotalMinutes; if ($mins -lt 0) { $mins += 1440 } }   # 자정을 넘긴 작업
+        $c = Read-KeyValueFile (Join-Path $LogDir "고객정보_$($v.Key).txt")
+        if ($v.Id) {
+            $dl = Join-Path $LogDir "문서목록_$($v.Key).txt"
+            $docs = if (Test-Path -LiteralPath $dl) { @(Get-Content -LiteralPath $dl -Encoding UTF8 | Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $ReportDir $_)) } | Select-Object -Unique) } else { @() }
+        } else {
+            $docs = @()   # 예전 기록은 문서 목록이 없어 누구 것인지 확실하지 않으므로 "그 밖에 만든 문서"에 표시
+        }
+        $docs = @($docs)
         [void]$visits.Add((New-Obj @{
-            Pc = $pc; Start = $firstT; End = $lastT; Minutes = $mins; Items = $items; Docs = $docs
+            Pc = $(if ($v.Id) { "$pc [$($v.Id)]" } else { $pc }); PcKey = "$pc|$($v.Id)"; Start = $firstT; End = $lastT; Minutes = $mins; Items = $items; Docs = $docs
             Company = $(if ($c) { [string]$c.Company } else { '' }); Person = $(if ($c) { [string]$c.Person } else { '' })
             Place = $(if ($c) { [string]$c.Place } else { '' }); Purpose = $(if ($c) { [string]$c.Purpose } else { '' }); Tech = $(if ($c) { [string]$c.Tech } else { '' })
         }))
     }
     $visits = @($visits | Sort-Object Start)
     $other = @(Get-FileItems $ReportDir | Where-Object { $_.Extension -eq '.html' -and $_.Name -like "*${day}_*" -and $_.Name -notlike '업무일지_*' } | ForEach-Object { $_.Name } | Where-Object { $n = $_; -not (@($visits | Where-Object { $_.Docs -contains $n }).Count) })
+    $pcCount = @($visits | ForEach-Object { $_.PcKey } | Select-Object -Unique).Count
     $total = 0; foreach ($v in $visits) { if ($v.Minutes) { $total += $v.Minutes } }
     $dayText = [datetime]::ParseExact($day, 'yyyyMMdd', $null).ToString('yyyy년 M월 d일 (ddd)')
 
@@ -198,7 +244,7 @@ function Invoke-DailySummary {
         foreach ($it in ($v.Items | Select-Object -First 8)) { Write-Host "     - $it" }
         if ($v.Items.Count -gt 8) { Write-Host "     ... 외 $($v.Items.Count - 8)건" -ForegroundColor DarkGray }
     }
-    Write-Host (" 방문 PC {0}대, 작업 시간 합계 {1}" -f $visits.Count, (Format-Duration ([TimeSpan]::FromMinutes($total)))) -ForegroundColor White
+    Write-Host (" 방문 {0}건 (PC {1}대), 작업 시간 합계 {2}" -f $visits.Count, $pcCount, (Format-Duration ([TimeSpan]::FromMinutes($total)))) -ForegroundColor White
 
     # HTML (보고서 폴더에, 같은 폴더의 문서로 링크)
     $sb = New-Object System.Text.StringBuilder
@@ -213,7 +259,7 @@ function Invoke-DailySummary {
     if ($other.Count) { [void]$sb.Append('<h2>그 밖에 만든 문서</h2><ul>' + ((@($other | ForEach-Object { "<li><a href='$([Uri]::EscapeDataString($_))'>$(Enc $_)</a></li>" })) -join '') + '</ul>') }
     $html = "<!DOCTYPE html><html lang='ko'><head><meta http-equiv='Content-Type' content='text/html; charset=utf-8'><title>업무 일지 $day</title><style>$(Get-ReportCss) body{max-width:900px} .btn{padding:8px 16px;font-size:14px;margin:8px 0}</style></head><body>" +
             "<div class='noprint'><button class='btn' onclick='window.print()'>인쇄 / PDF로 저장</button></div>" +
-            "<h1>업무 일지 - $(Enc $dayText)</h1><div class='meta'>방문 PC $($visits.Count)대 · 작업 시간 합계 $(Format-Duration ([TimeSpan]::FromMinutes($total)))</div>" +
+            "<h1>업무 일지 - $(Enc $dayText)</h1><div class='meta'>방문 $($visits.Count)건 (PC ${pcCount}대) · 작업 시간 합계 $(Format-Duration ([TimeSpan]::FromMinutes($total)))</div>" +
             $sb.ToString() + '</body></html>'
     Initialize-Dir $ReportDir
     $path = Join-Path $ReportDir "업무일지_$day.html"

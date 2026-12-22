@@ -170,6 +170,7 @@ function Save-ScanCard([string]$share, [string]$folder, [string]$user) {
     $who = if ($c -and $c.Company) { [string]$c.Company } else { $env:COMPUTERNAME }
     $path = Join-Path $ReportDir ('스캔설정_{0}_{1}.html' -f $stamp.ToString('yyyyMMdd_HHmm'), (($who -replace '[\\/:*?"<>|]', '_').Trim()))
     Write-Utf8File $path $html
+    Add-VisitDoc $path
     return $path
 }
 

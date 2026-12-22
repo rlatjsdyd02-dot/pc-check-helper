@@ -598,6 +598,7 @@ function Find-BigFolders {
             "<p class='note'>보여 주기만 하는 목록입니다. 시스템 폴더는 직접 지우지 마세요.</p></body></html>"
     $path = Join-Path $ReportDir ('큰폴더_{0}_{1}.html' -f $stamp.ToString('yyyyMMdd_HHmm'), $a.TrimEnd(':'))
     Write-Utf8File $path $html
+    Add-VisitDoc $path
     Write-Host " 저장: $path" -ForegroundColor Green
     Write-WorkLog "큰 폴더·파일 찾기: $a (보여 주기만, 삭제 안 함)"
 }

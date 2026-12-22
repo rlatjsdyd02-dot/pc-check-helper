@@ -288,7 +288,7 @@ function Set-StartupItemState($item, [bool]$enable) {
 
 function Save-StartupBackup($items) {
     Initialize-Dir $LogDir
-    $file = Join-Path $LogDir ('시작프로그램_백업_{0}_{1}.csv' -f (Get-DayStamp), $env:COMPUTERNAME)
+    $file = Get-VisitPath '시작프로그램_백업' 'csv'
     if (-not (Test-Path -LiteralPath $file)) {
         $items | Select-Object Name, Desc, Company, State, Where, Command | Export-Csv -Path $file -NoTypeInformation -Encoding UTF8
     }

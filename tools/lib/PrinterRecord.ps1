@@ -151,7 +151,7 @@ function New-InstallCard([string]$name, [string]$testResult = '', $memo = $null)
     # 같은 프린터의 지난 기록이 있으면 매수·소모품 비교
     $histHtml = ''
     if ($snmp) {
-        $key = Get-RecordKey (New-Obj @{ Serial = $serial; Mac = $mac; Ip = $ip })
+        $key = Get-RecordKey (New-Obj @{ Serial = $serial; Mac = $mac; Ip = $ip; Company = $company })
         $prev = @(Get-InstallRecords | Where-Object { (Get-RecordKey $_) -eq $key -and ($_.Pages -or $_.Supplies) })
         if ($prev.Count) {
             $pts = @(@($prev | ForEach-Object { ConvertTo-UsagePoint $_ }) + @(New-UsagePoint $stamp $pagesRaw $supText '이번'))
@@ -217,6 +217,7 @@ $memoHtml
     $file = '설치기록_{0}_{1}_{2}.html' -f $stamp.ToString('yyyyMMdd_HHmmss'), (ConvertTo-SafeFileName $who), (ConvertTo-SafeFileName $name)
     $path = Join-Path $ReportDir $file
     Write-Utf8File $path $html
+    Add-VisitDoc $path
 
     # 찾아보기용 목록 (탭으로 구분, 한 줄에 한 건)
     Initialize-Dir $LogDir
@@ -471,11 +472,11 @@ function Invoke-PrinterProfileMenu {
 }
 
 # ================================================================ 3. 소모품·인쇄 매수 방문 이력
-# 같은 프린터 = 시리얼 > MAC > IP 순으로 같으면
+# 같은 프린터 = 시리얼 > MAC > (고객사 + IP) 순으로 같으면. 192.168.0.x 같은 IP는 고객사마다 겹치므로 고객사도 봅니다.
 function Get-RecordKey($r) {
     if ($r.Serial) { return 'S:' + [string]$r.Serial }
     if ($r.Mac) { return 'M:' + [string]$r.Mac }
-    return 'I:' + [string]$r.Ip
+    return 'I:' + ([string]$r.Company).Trim().ToLower() + '|' + [string]$r.Ip
 }
 
 # 소모품 목록 → "S|이름|%;W|이름|%" (S = 줄어드는 소모품, W = 차오르는 폐토너·폐잉크 통)

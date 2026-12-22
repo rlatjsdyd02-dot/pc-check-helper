@@ -1,6 +1,6 @@
 ﻿#requires -version 2.0
 <#
-  PC 점검 도우미 v5.0  (Windows XP ~ 11, 32/64비트, PowerShell 2.0 이상)
+  PC 점검 도우미 v5.1  (Windows XP ~ 11, 32/64비트, PowerShell 2.0 이상)
   - USB: "시작.bat"을 더블클릭 → 보고서와 기록은 USB에 저장
   - 인터넷: 명령어 한 줄(run.ps1) → 보고서와 기록은 고객 PC 바탕화면의 "PC점검도우미" 폴더에 저장
 #>
@@ -14,7 +14,7 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
-$KitVersion     = '5.0'
+$KitVersion     = '5.1'
 $OldDriverYears = 2
 
 $ScriptPath = $MyInvocation.MyCommand.Path
@@ -87,6 +87,7 @@ if (-not (Test-Admin) -and $os.IsVistaUp -and -not $NoElevate) {
 
 try { $Host.UI.RawUI.WindowTitle = "PC 점검 도우미 v$KitVersion" } catch { }
 
+Resume-Visit
 Save-BeforeSnapshot
 Save-WorkStart
 
@@ -100,7 +101,7 @@ function Show-Dashboard {
     Write-Host '   켜진 지 ' -NoNewline; Write-Host $up.Text -ForegroundColor $upColor
     if ($up.Days -ge 7) { Write-Host '  → 오래 켜져 있었습니다. 가능하면 "다시 시작"으로 재부팅을 권합니다.' -ForegroundColor Yellow }
     $c = Get-CustomerInfo
-    if ($c -and $c.Company) { Write-Host "  고객: $($c.Company) $($c.Person)" -ForegroundColor DarkGray }
+    if ($c -and $c.Company) { Write-Host "  고객: $($c.Company) $($c.Person)  (다른 고객이면 6-1에서 바꾸세요)" -ForegroundColor DarkGray }
 }
 
 # ---------------------------------------------------------------- 메뉴
@@ -143,7 +144,8 @@ $MainMenu = @(
     (New-Obj @{ Title = '고객 · 업무 일지';   Hint = '고객 정보 · 작업 확인서 · 하루 작업 모아 보기';         Action = ''; Items = @(
         (New-MenuItem '고객 정보 입력' 'Set-CustomerInfo'),
         (New-MenuItem '고객용 작업 확인서 만들기 (인쇄 / PDF)' 'New-CustomerReport'),
-        (New-MenuItem '하루 작업 모아 보기 (업무 일지)' 'Invoke-DailySummary')) }),
+        (New-MenuItem '하루 작업 모아 보기 (업무 일지)' 'Invoke-DailySummary'),
+        (New-MenuItem '새 방문 시작 (같은 PC에서 기록을 따로)' 'Invoke-NewVisit')) }),
     (New-Obj @{ Title = '복원 지점 만들기';   Hint = '정리 작업 전 권장';                                    Action = 'New-RestorePoint'; Items = @() }),
     (New-Obj @{ Title = '보고서 폴더 열기';   Hint = '';                                                     Action = 'Open-ReportFolder'; Items = @() })
 )

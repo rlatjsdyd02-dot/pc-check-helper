@@ -350,6 +350,7 @@ function Save-PrinterStatusReport($printers) {
             "<p class='note'>소모품 잔량은 프린터가 알려 주는 값입니다. 일부 프린터는 '남아 있음'처럼 대략적인 값만 알려 주고, 무한잉크(잉크탱크) 프린터는 실제 탱크 눈금과 다를 수 있습니다. '찼음'은 폐토너·폐잉크 통이 찬 정도입니다.</p></body></html>"
     $path = Join-Path $ReportDir ('프린터현황_{0}.html' -f $stamp.ToString('yyyyMMdd_HHmm'))
     Write-Utf8File $path $html
+    Add-VisitDoc $path
     return $path
 }
 

@@ -124,15 +124,70 @@ function Initialize-Dir([string]$path) {
     if (-not (Test-Path -LiteralPath $path)) { New-Item -ItemType Directory -Path $path | Out-Null }
 }
 
+# ---------------------------------------------------------------- 방문 구분
+# 고객사가 달라도 PC 이름이 같을 수 있어서, 기록 파일 이름에 PC 이름 + PC 고유 번호 + 방문 번호를 씁니다.
+#   예) 작업기록_20261222_DESKTOP-ABC_3f9a1c02_1.txt
+$VisitPattern = '^(\d{8})_(.+)_([0-9a-f]{8})_(\d+)$'
+$VisitGapHours = 3
+
+# 이 PC만의 번호 (메인보드·Windows·C 드라이브 값을 섞어 만든 8자리. 원래 값은 저장하지 않음)
+function Get-MachineId {
+    if ($script:MachineIdCache) { return $script:MachineIdCache }
+    $parts = @()
+    foreach ($x in (Get-Wmi 'Win32_ComputerSystemProduct')) { $parts += [string]$x.UUID }
+    foreach ($x in (Get-Wmi 'Win32_BaseBoard')) { $parts += [string]$x.SerialNumber }
+    $parts += [string](Get-RegValue 'HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Cryptography' 'MachineGuid')
+    foreach ($x in (Get-Wmi 'Win32_LogicalDisk' "DeviceID='$env:SystemDrive'")) { $parts += [string]$x.VolumeSerialNumber }
+    $sha = New-Object System.Security.Cryptography.SHA1CryptoServiceProvider
+    $hash = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($parts -join '|')))
+    $script:MachineIdCache = ([BitConverter]::ToString($hash, 0, 4) -replace '-', '').ToLower()
+    return $script:MachineIdCache
+}
+
+function ConvertFrom-VisitKey([string]$key) {
+    if ($key -match $VisitPattern) { return (New-Obj @{ Key = $key; Day = $Matches[1]; Pc = $Matches[2]; Id = $Matches[3]; No = [int]$Matches[4] }) }
+    if ($key -match '^(\d{8})_(.+)$') { return (New-Obj @{ Key = $key; Day = $Matches[1]; Pc = $Matches[2]; Id = ''; No = 0 }) }   # v5.0 이전 기록
+    return $null
+}
+
+# 이 PC의 오늘 마지막 방문 번호 (없으면 0)
+function Get-LastVisitNo([string]$prefix) {
+    $max = 0
+    foreach ($f in (Get-FileItems $LogDir)) {
+        $i = $f.BaseName.IndexOf("_$prefix")
+        if ($i -lt 0) { continue }
+        $n = $f.BaseName.Substring($i + 1 + $prefix.Length)
+        if ($n -match '^\d+$' -and [int]$n -gt $max) { $max = [int]$n }
+    }
+    return $max
+}
+
+# 지금 방문의 이름표. 실행하는 동안에는 바뀌지 않습니다 (자정을 넘겨도 같은 방문).
+function Get-VisitKey {
+    if (-not $script:VisitKey) {
+        $prefix = '{0}_{1}_{2}_' -f (Get-DayStamp), $env:COMPUTERNAME, (Get-MachineId)
+        $script:VisitKey = $prefix + [math]::Max(1, (Get-LastVisitNo $prefix))
+    }
+    return $script:VisitKey
+}
+
+function Get-VisitPath([string]$kind, [string]$ext = 'txt') { return (Join-Path $LogDir ('{0}_{1}.{2}' -f $kind, (Get-VisitKey), $ext)) }
+
+# 이 방문에서 만든 문서 목록 (업무 일지에서 고객별로 묶는 데 사용)
+function Add-VisitDoc([string]$path) {
+    Initialize-Dir $LogDir
+    [IO.File]::AppendAllText((Get-VisitPath '문서목록'), ([IO.Path]::GetFileName($path)) + "`r`n", (New-Object System.Text.UTF8Encoding $true))
+}
+
 function Write-WorkLog([string]$text) {
     Initialize-Dir $LogDir
-    $file = Join-Path $LogDir ('작업기록_{0}_{1}.txt' -f (Get-DayStamp), $env:COMPUTERNAME)
+    $file = Get-VisitPath '작업기록'
     $line = '[{0}] {1}' -f (Get-Date).ToString('HH:mm:ss'), $text
     [IO.File]::AppendAllText($file, $line + "`r`n", (New-Object System.Text.UTF8Encoding $true))
 }
 
 function Get-WorkLog {
-    $file = Join-Path $LogDir ('작업기록_{0}_{1}.txt' -f (Get-DayStamp), $env:COMPUTERNAME)
+    $file = Get-VisitPath '작업기록'
     if (Test-Path -LiteralPath $file) { return @(Get-Content -LiteralPath $file -Encoding UTF8) }
     return @()
 }

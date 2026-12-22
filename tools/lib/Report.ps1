@@ -16,7 +16,7 @@ function Get-StateSnapshot {
     }
 }
 
-function Get-SnapshotPath { Join-Path $LogDir ('작업전상태_{0}_{1}.txt' -f (Get-DayStamp), $env:COMPUTERNAME) }
+function Get-SnapshotPath { Get-VisitPath '작업전상태' }
 
 function Save-BeforeSnapshot {
     $path = Get-SnapshotPath
@@ -241,6 +241,7 @@ $logHtml
     $safeName = $pc.ComputerName -replace '[\\/:*?"<>|]', '_'
     $path = Join-Path $ReportDir ('{0}_{1}.html' -f $stamp.ToString('yyyyMMdd_HHmm'), $safeName)
     Write-Utf8File $path $html
+    Add-VisitDoc $path
 
     Write-Host ''
     Write-Host " ---- 요약 (문제 $badCount / 권장 $warnCount) ----" -ForegroundColor White
