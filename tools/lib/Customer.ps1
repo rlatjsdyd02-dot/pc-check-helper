@@ -89,24 +89,13 @@ function New-CustomerReport {
     $pc = Get-PcInfo
     $before = Get-BeforeSnapshot
     $nowSnap = Get-StateSnapshot
-    $compare = if ($before) { @(New-CompareRows $before $nowSnap | Where-Object { $_.Item -notmatch 'CPU|프로세스' }) } else { @() }
-    $issues = Get-IssueSummary
-    $work = Get-CustomerWorkItems
+    $compare = if ($before) { @(Convert-CompareEasy (New-CompareRows $before $nowSnap | Where-Object { $_.Item -notmatch 'CPU|프로세스' })) } else { @() }
+    $work = @(Get-EasyWorkItems (Get-CustomerWorkItems))
 
     $workHtml = if ($work.Count) { '<ol>' + ((@($work | ForEach-Object { "<li>$(Enc $_)</li>" })) -join '') + '</ol>' } else { "<p class='muted'>기록된 작업이 없습니다.</p>" }
     $cmpHtml = if ($compare.Count) { ConvertTo-HtmlTable $compare @('항목', '작업 전', '작업 후', '변화') @('Item', 'Before', 'Now', 'Change') } else { "<p class='muted'>작업 전 기록이 없습니다.</p>" }
-    $recHtml = "<p class='muted'>전체 점검(메뉴 1)을 먼저 실행하면 권장 사항이 표시됩니다.</p>"
-    if ($issues) {
-        $rec = @($issues | Where-Object { $_.Level -eq 'bad' -or $_.Level -eq 'warn' })
-        if ($rec.Count) {
-            $menuPattern = '\s*→\s*메뉴.*$|\s*\(메뉴 [\d-]+번?\)'
-            $li = @($rec | ForEach-Object {
-                $txt = Enc ($_.Text -replace $menuPattern, '')
-                "<li class='" + $_.Level + "'><b>[" + (Enc $_.Cat) + "]</b> " + $txt + '</li>'
-            })
-            $recHtml = "<ul class='sum'>" + ($li -join '') + '</ul>'
-        } else { $recHtml = "<ul class='sum'><li class='ok'>점검 결과 특별한 문제가 없습니다.</li></ul>" }
-    }
+    $recHtml = Get-EasyRecommendHtml
+    if (-not (Get-CheckFindings)) { Write-Host ' 이번 방문의 점검 결과가 없습니다. 올인원 점검(A)을 먼저 하면 확인서에 결과가 들어갑니다.' -ForegroundColor Yellow }
 
     $infoPairs = @(
         (KV '고객사' $c.Company), (KV '담당자' $c.Person), (KV '설치 장소' $c.Place), (KV '방문 목적' $c.Purpose),
@@ -133,7 +122,7 @@ $(Get-AllInOneHtml)
 $(Get-FinishHtml)
 <h2>작업 전후 비교</h2>
 $cmpHtml
-<h2>점검 결과 및 권장 사항</h2>
+<h2>점검 결과와 알아 두실 것</h2>
 $recHtml
 <table class="sign"><tr><td>고객 확인<div class="line"></div></td><td>담당 기사 $(Enc $c.Tech)<div class="line"></div></td></tr></table>
 </body></html>

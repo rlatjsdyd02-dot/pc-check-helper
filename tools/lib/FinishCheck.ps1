@@ -114,5 +114,6 @@ function Invoke-FinishCheck {
 function Get-FinishHtml {
     $rows = @(Get-FinishRows)
     if ($rows.Count -eq 0) { return '' }
+    $rows = @(Convert-FinishEasy $rows)
     return '<h2>설치 마무리 점검</h2>' + (ConvertTo-HtmlTable $rows @('프린터', '항목', '결과', '메모') @('Printer', 'Item', 'Result', 'Memo'))
 }

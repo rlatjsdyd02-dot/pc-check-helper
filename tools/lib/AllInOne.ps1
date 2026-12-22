@@ -176,6 +176,7 @@ function Save-AllInOneReport($first, $last, $cmp) {
 
 # 작업 확인서용: 이 방문의 처음 점검과 마지막 점검 결과
 function Get-AllInOnePath { Get-VisitPath '올인원점검' }
+function Get-AllInOneItemsPath { Get-VisitPath '올인원항목' }
 function Save-AllInOneState($res) {
     $old = Read-KeyValueFile (Get-AllInOnePath)
     $h = @{ LastTime = $res.Time.ToString('HH:mm') }
@@ -187,13 +188,15 @@ function Save-AllInOneState($res) {
     }
     Initialize-Dir $LogDir
     Save-KeyValueFile (Get-AllInOnePath) (New-Obj $h)
+    $lines = @($res.Findings | ForEach-Object { "$($_.Level)|$($_.Area)|$((([string]$_.Text) -replace '[\r\n]+', ' '))" })
+    Write-Utf8File (Get-AllInOneItemsPath) (($lines -join "`r`n") + "`r`n")
 }
 function Get-AllInOneHtml {
     $o = Read-KeyValueFile (Get-AllInOnePath)
     if (-not $o) { return '' }
     $rows = @(for ($i = 0; $i -lt $AreaNames.Count; $i++) {
         $f = ([string]$o."First$i").Split('|'); $l = ([string]$o."Last$i").Split('|')
-        New-Obj @{ Area = $AreaNames[$i]; First = $f[$f.Count - 1]; Last = $l[$l.Count - 1]; _Level = $l[0] }
+        New-Obj @{ Area = $EasyArea[$AreaNames[$i]]; First = ($f[$f.Count - 1] -replace '문제', '확인 필요' -replace '주의', '알아 둘 것'); Last = ($l[$l.Count - 1] -replace '문제', '확인 필요' -replace '주의', '알아 둘 것'); _Level = $l[0] }
     })
     return '<h2>진단 결과</h2>' + (ConvertTo-HtmlTable $rows @('영역', "처음 점검 ($($o.FirstTime))", "마지막 점검 ($($o.LastTime))") @('Area', 'First', 'Last'))
 }
