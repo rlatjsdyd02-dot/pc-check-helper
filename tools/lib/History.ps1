@@ -270,7 +270,7 @@ function Show-CompanyHistory {
     # HTML (고객사마다 파일 하나, 다시 만들면 새 내용으로 바뀜)
     $sb = New-Object System.Text.StringBuilder
     if ($open.Count) { [void]$sb.Append("<h2>남은 할 일</h2><ul class='sum'>" + ((@($open | ForEach-Object { "<li class='warn'>$(Enc $_.Text) <span class='muted'>$(Enc $_.Date)</span></li>" })) -join '') + '</ul>') }
-    [void]$sb.Append('<h2>프린터</h2>' + (ConvertTo-HtmlTable $printers @('모델', '장소', 'IP', '시리얼', '연결한 PC', '마지막 기록', '총 인쇄 매수', '기록') @('Name', 'Place', 'Ip', 'Serial', 'Pc', 'Date', 'Pages', 'Count') '설치 기록 카드가 없습니다. 4-4로 설치하거나 4-7에서 기록 카드를 만들면 나옵니다.'))
+    [void]$sb.Append('<h2>프린터</h2>' + (ConvertTo-HtmlTable $printers @('모델', '장소', 'IP', '시리얼', '연결한 PC', '마지막 기록', '총 인쇄 매수', '기록') @('Name', 'Place', 'Ip', 'Serial', 'Pc', 'Date', 'Pages', 'Count') '설치 기록 카드가 없습니다. 4-4로 설치하거나 4-8에서 기록 카드를 만들면 나옵니다.'))
     if ($check) {
         [void]$sb.Append("<h2>마지막 점검 결과 ($checkDay)</h2><ul class='sum'>")
         if ($issues.Count) { foreach ($i in $issues) { [void]$sb.Append("<li class='$($i.Level)'>$(Enc $i.Text)</li>") } } else { [void]$sb.Append("<li class='ok'>특별한 문제가 없었습니다.</li>") }
