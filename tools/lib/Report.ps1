@@ -47,7 +47,7 @@ function New-CompareRows($before, $now) {
     }
 }
 
-function New-FullReport([switch]$CheckWU) {
+function New-FullReport([switch]$CheckWU, [switch]$Quiet) {
     $script:__step = 0
     function Step($text) { $script:__step++; Write-Host (' [{0}/12] {1}' -f $script:__step, $text) -ForegroundColor Cyan }
 
@@ -243,6 +243,7 @@ $logHtml
     Write-Utf8File $path $html
     Add-VisitDoc $path
 
+    if (-not $Quiet) {
     Write-Host ''
     Write-Host " ---- 요약 (문제 $badCount / 권장 $warnCount) ----" -ForegroundColor White
     foreach ($i in $issues) {
@@ -251,6 +252,7 @@ $logHtml
     }
     Write-Host ''
     Write-Host " 보고서 저장: $path" -ForegroundColor Green
+    }
     Write-WorkLog "점검 보고서 생성 (문제 $badCount, 권장 $warnCount)"
     if (-not $NoOpen) { Start-Process $path }
     return $path

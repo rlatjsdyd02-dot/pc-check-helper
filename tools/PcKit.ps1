@@ -1,6 +1,6 @@
 ﻿#requires -version 2.0
 <#
-  PC 점검 도우미 v5.3  (Windows XP ~ 11, 32/64비트, PowerShell 2.0 이상)
+  PC 점검 도우미 v5.4  (Windows XP ~ 11, 32/64비트, PowerShell 2.0 이상)
   - USB: "시작.bat"을 더블클릭 → 보고서와 기록은 USB에 저장
   - 인터넷: 명령어 한 줄(run.ps1) → 보고서와 기록은 고객 PC 바탕화면의 "PC점검도우미" 폴더에 저장
 #>
@@ -10,11 +10,12 @@ param(
     [switch]$SelfTest,     # 읽기 전용 기능만 점검 (테스트용, 아무것도 바꾸지 않음)
     [switch]$NoOpen,       # 보고서를 브라우저로 열지 않기
     [switch]$SkipWU,       # Windows Update 드라이버 확인 건너뛰기
+    [switch]$AllInOne,     # 켜자마자 올인원 점검부터 (올인원점검.bat)
     [switch]$NoElevate     # 관리자 권한 요청 안 함 (테스트용)
 )
 
 $ErrorActionPreference = 'Continue'
-$KitVersion     = '5.3'
+$KitVersion     = '5.4'
 $OldDriverYears = 2
 
 $ScriptPath = $MyInvocation.MyCommand.Path
@@ -25,12 +26,13 @@ $DataRoot  = $DataRoot.TrimEnd('\')                   # "E:\" → "E:" (명령�
 $ReportDir = Join-Path $DataRoot '보고서'
 $LogDir    = Join-Path $DataRoot '기록'
 
-foreach ($lib in 'Compat', 'Common', 'SystemInfo', 'Performance', 'Health', 'Security', 'Snmp', 'Printer', 'Customer', 'PrinterRecord', 'ScanFolder', 'PrinterTools', 'NetworkDiag', 'WifiPrinter', 'Optimize', 'Report', 'FinishCheck', 'UsbTools') {
+foreach ($lib in 'Compat', 'Common', 'SystemInfo', 'Performance', 'Health', 'Security', 'Snmp', 'Printer', 'Customer', 'PrinterRecord', 'ScanFolder', 'PrinterTools', 'NetworkDiag', 'WifiPrinter', 'Optimize', 'Report', 'FinishCheck', 'UsbTools', 'AllInOne') {
     . (Join-Path $KitDir "lib\$lib.ps1")
 }
 
 function Get-RelaunchArgs {
     $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$ScriptPath`"", '-DataRoot', "`"$DataRoot`"")
+    if ($AllInOne) { $a += '-AllInOne' }
     return $a
 }
 
@@ -40,7 +42,7 @@ if ($os.Ps32On64) {
     $ps64 = "$env:SystemRoot\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
     if (Test-Path -LiteralPath $ps64) {
         $fwd = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $ScriptPath, '-DataRoot', $DataRoot)
-        foreach ($sw in 'ReportOnly', 'SelfTest', 'NoOpen', 'SkipWU', 'NoElevate') {
+        foreach ($sw in 'ReportOnly', 'SelfTest', 'NoOpen', 'SkipWU', 'NoElevate', 'AllInOne') {
             if ((Get-Variable $sw -ValueOnly).IsPresent) { $fwd += "-$sw" }
         }
         & $ps64 @fwd      # 같은 창에서 64비트로 실행
@@ -208,8 +210,18 @@ function Show-SubMenu([int]$catNo, $cat) {
     }
 }
 
+if ($AllInOne) {
+    $AllInOne = $false      # 업데이트 뒤 다시 시작할 때는 메뉴부터
+    Show-Header
+    Invoke-AllInOne | Out-Host
+    Wait-Enter '처음 메뉴로'
+}
+
 while ($true) {
     Show-Header
+    Write-Host '  A. ' -NoNewline -ForegroundColor Cyan
+    Write-Host (Format-Pad '올인원 점검' 18) -NoNewline -ForegroundColor Cyan
+    Write-Host '★ PC·네트워크·프린터를 한 번에 진단하고 결과 보기' -ForegroundColor Cyan
     for ($i = 0; $i -lt $MainMenu.Count; $i++) {
         $m = $MainMenu[$i]
         $arrow = if (@($m.Items).Count) { '▶ ' } else { '   ' }   # ▶는 한글 콘솔에서 두 칸
@@ -222,6 +234,7 @@ while ($true) {
     Write-Host '  바로가기: "4-1"처럼 입력하면 하위 메뉴를 건너뜁니다 (예: 4-1 인쇄 문제 진단)' -ForegroundColor DarkGray
     $choice = ([string](Read-Host '  번호를 고르세요')).Trim()
     if ($choice -eq '0') { exit }
+    if ($choice -match '^(a|ㅁ|올인원)$') { Invoke-AllInOne | Out-Host; Wait-Enter '처음 메뉴로'; continue }
 
     if ($choice -match '^(\d)\s*[-. ]?\s*(\d+)$' -and [int]$Matches[1] -ge 1 -and [int]$Matches[1] -le $MainMenu.Count) {
         # 바로가기 (4-1, 41)

@@ -2,7 +2,7 @@
 
 $KitRepo      = 'rlatjsdyd02-dot/pc-check-helper'
 $KitBranch    = 'main'
-$KitCopyItems = @('시작.bat', '사용법.txt', 'tools')
+$KitCopyItems = @('시작.bat', '올인원점검.bat', '사용법.txt', 'tools')
 $BackupItems  = @('기록', '보고서', '프린터설정')
 
 # ================================================================ 1. 업데이트
@@ -78,7 +78,7 @@ function Install-KitFiles([string]$source, [string]$target) {
         if (Test-Path -LiteralPath $new) { Remove-Item -LiteralPath $new -Recurse -Force -ErrorAction SilentlyContinue }
         throw
     }
-    foreach ($i in '시작.bat', '사용법.txt') {
+    foreach ($i in '시작.bat', '올인원점검.bat', '사용법.txt') {
         $s = Join-Path $source $i; $d = Join-Path $target $i
         # 실행 중인 시작.bat을 쓸데없이 바꾸지 않도록 내용이 다를 때만
         if ((Test-Path -LiteralPath $d) -and [string](Read-TextFile $s) -ceq [string](Read-TextFile $d)) { continue }

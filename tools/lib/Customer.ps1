@@ -129,6 +129,7 @@ function New-CustomerReport {
 $(ConvertTo-KvTable $infoPairs)
 <h2>작업 내용</h2>
 $workHtml
+$(Get-AllInOneHtml)
 $(Get-FinishHtml)
 <h2>작업 전후 비교</h2>
 $cmpHtml

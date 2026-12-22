@@ -910,6 +910,15 @@ function Get-PrintSystemFindings {
     return @($f)
 }
 
+function Get-SupplyFindings($snmp) {
+    foreach ($s in @($snmp.Supplies | Where-Object { $_._Level -eq 'bad' -or $_._Level -eq 'warn' })) {
+        $lv = $s._Level
+        $note = ''
+        if ($s.Name -match 'Ink Tank|잉크 ?탱크') { $lv = 'warn'; $note = ' (무한잉크는 실제 탱크 눈금을 확인하세요)' }
+        New-Finding $lv "소모품: $($s.Name) $($s.Text)$note"
+    }
+}
+
 # 프린터 한 대 점검
 function Get-PrinterFindings([string]$name) {
     $f = New-Object System.Collections.ArrayList
@@ -965,12 +974,7 @@ function Get-PrinterFindings([string]$name) {
                     if ($d -eq 5) { [void]$f.Add((New-Finding 'bad' '프린터가 스스로 "작동 불가(down)" 상태라고 알립니다 - 프린터 화면의 오류를 확인하세요')) }
                     elseif ($d -eq 3) { [void]$f.Add((New-Finding 'warn' '프린터가 "경고" 상태라고 알립니다 (소모품 부족 등) - 프린터 화면을 확인하세요')) }
                 }
-                foreach ($s in @($snmp.Supplies | Where-Object { $_._Level -eq 'bad' -or $_._Level -eq 'warn' })) {
-                    $lv = $s._Level
-                    $note = ''
-                    if ($s.Name -match 'Ink Tank|잉크 ?탱크') { $lv = 'warn'; $note = ' (무한잉크는 실제 탱크 눈금을 확인하세요)' }
-                    [void]$f.Add((New-Finding $lv "소모품: $($s.Name) $($s.Text)$note"))
-                }
+                foreach ($x in @(Get-SupplyFindings $snmp)) { [void]$f.Add($x) }
             }
         } else {
             $ping = Test-Ping $ip
