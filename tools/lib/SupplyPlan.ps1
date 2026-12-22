@@ -4,7 +4,7 @@
 # 소모품 한 줄씩. $ckey를 넣으면 그 고객사 것만
 function Get-SupplyPlan([string]$ckey = '', $today = $null) {
     if (-not $today) { $today = Get-Date }
-    $map = @{}; $noInfo = @{}
+    $map = @{}
     foreach ($r in @(Get-InstallRecords)) {
         $ck = Get-CompanyKey $r.Company
         if (-not ($r.Serial -or $r.Mac -or $r.Ip)) { continue }      # USB 프린터는 잔량을 알 수 없음
@@ -12,13 +12,13 @@ function Get-SupplyPlan([string]$ckey = '', $today = $null) {
         if (-not $map.ContainsKey($k)) { $map[$k] = New-Object System.Collections.ArrayList }
         [void]$map[$k].Add($r)
     }
-    $items = New-Object System.Collections.ArrayList; $printers = 0; $unknown = 0
+    $items = New-Object System.Collections.ArrayList; $printers = 0; $unknown = New-Object System.Collections.ArrayList
     foreach ($k in $map.Keys) {
         $rs = @($map[$k]); $l = $rs[$rs.Count - 1]                   # 옮긴 프린터는 마지막 고객사로
         if ($ckey -and (Get-CompanyKey $l.Company) -ne $ckey) { continue }
         $printers++
         $pts = @($rs | Where-Object { $_.Supplies } | ForEach-Object { ConvertTo-UsagePoint $_ } | Where-Object { $_.Date })
-        if (-not $pts.Count) { $unknown++; continue }
+        if (-not $pts.Count) { [void]$unknown.Add(("$($l.Company) $(if ($l.Model) { $l.Model } else { $l.Name })").Trim()); continue }
         $st = Get-UsageStats $pts
         $last = @($pts | Sort-Object Date)[-1].Date
         $name = if ($l.Model) { $l.Model } else { $l.Name }
@@ -46,7 +46,7 @@ function Get-SupplyPlan([string]$ckey = '', $today = $null) {
     }
     $rank = @{ bad = 0; warn = 1; ok = 2 }
     $sorted = @($items | Sort-Object @{ Expression = { $rank[$_._Level] } }, Sort, Low, Company, Printer, Supply)
-    New-Obj @{ Items = $sorted; Printers = $printers; Unknown = $unknown }
+    New-Obj @{ Items = $sorted; Printers = $printers; Unknown = @($unknown | Sort-Object) }
 }
 
 # 처음 화면에 한 줄 (내 PC에서만. 실행하는 동안 한 번만 계산)
@@ -74,6 +74,7 @@ function Save-SupplyPlanHtml($plan, $show) {
         "<div class='noprint'><button class='btn' onclick='window.print()'>인쇄 / PDF로 저장</button></div><h1>소모품 교체 예정 목록</h1><div class='meta'>$((Get-Date).ToString('yyyy-MM-dd HH:mm')) · 프린터 $($plan.Printers)대 기록 기준 · 기사용 (고객에게 주지 마세요)</div>" +
         '<p><span class="badge b-bad">14일 안 / 여유 10% 이하</span><span class="badge b-warn">45일 안 / 여유 20% 이하</span></p>' +
         (ConvertTo-HtmlTable $show @('고객사', '담당자', '장소', '프린터', '소모품', '마지막 잔량', '남은 기간', '예상일', '기록한 날', '참고') @('Company', 'Person', 'Place', 'Printer', 'Supply', 'Now', 'LeftText', 'When', 'Last', 'Note')) +
+        $(if ($plan.Unknown.Count) { "<h2>잔량을 알려 주지 않는 프린터 (직접 확인)</h2><ul>" + ((@($plan.Unknown | ForEach-Object { "<li>$(Enc $_)</li>" })) -join '') + '</ul>' } else { '' }) +
         '<p class="note">지난 방문 때의 잔량과 사용 속도로 계산한 예상입니다. 그 뒤에 교체했거나 사용량이 달라졌으면 맞지 않으니, 가기 전에 고객에게 확인하세요.</p></body></html>'
     Initialize-Dir $ReportDir
     $path = Join-Path $ReportDir "소모품예정_$day.html"
@@ -101,8 +102,14 @@ function Invoke-SupplyPlan {
     }
     $show = @($plan.Items | Where-Object { $_._Level -ne 'ok' })
     $rest = @($plan.Items).Count - $show.Count
-    Write-Host "  프린터 $($plan.Printers)대: 곧 바꿀 소모품 $($show.Count)개, 여유 있는 소모품 ${rest}개$(if ($plan.Unknown) { ", 잔량을 모르는 프린터 $($plan.Unknown)대" })" -ForegroundColor DarkGray
-    if (-not $show.Count) { Write-Host '  45일 안에 떨어질 것으로 보이는 소모품이 없습니다.' -ForegroundColor Green; return }
+    Write-Host "  프린터 $($plan.Printers)대: 곧 바꿀 소모품 $($show.Count)개, 여유 있는 소모품 ${rest}개" -ForegroundColor DarkGray
+    if ($plan.Unknown.Count) {
+        Write-Host "  잔량을 알려 주지 않는 프린터 $($plan.Unknown.Count)대 (이 목록으로 알 수 없으니 직접 확인):" -ForegroundColor Yellow
+        foreach ($u in ($plan.Unknown | Select-Object -First 10)) { Write-Host "   - $u" }
+        if ($plan.Unknown.Count -gt 10) { Write-Host "   ... 외 $($plan.Unknown.Count - 10)대" -ForegroundColor DarkGray }
+    }
+    if (-not @($plan.Items).Count) { Write-Host '  잔량을 아는 프린터가 없어 예상할 수 없습니다.' -ForegroundColor Yellow; return }
+    if (-not $show.Count) { Write-Host '  잔량을 아는 프린터 가운데 45일 안에 떨어질 것으로 보이는 소모품은 없습니다.' -ForegroundColor Green; return }
     Write-Host ''
     $max = 30
     for ($i = 0; $i -lt $show.Count -and $i -lt $max; $i++) {
