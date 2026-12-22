@@ -109,6 +109,8 @@ function Invoke-ProcessCleanup {
 
     Write-Host ''
     Write-Host (' 메모리 사용: {0} / {1} ({2}%)' -f (Format-Size $before.Used), (Format-Size $before.Total), $before.Pct)
+    $ask = Get-AskText
+    if ($ask) { Write-Host " 고객 확인: $ask" -ForegroundColor Yellow }
     Write-Host ''
     Write-Host ('  {0,3}  {1,-32} {2,4} {3,9} {4,6}  {5}' -f '번호', '프로그램', '개수', '메모리', 'CPU%', '창')
     for ($i = 0; $i -lt $cand.Count; $i++) {

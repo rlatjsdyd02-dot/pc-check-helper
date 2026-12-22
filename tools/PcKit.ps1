@@ -1,6 +1,6 @@
 ﻿#requires -version 2.0
 <#
-  PC 점검 도우미 v6.0  (Windows XP ~ 11, 32/64비트, PowerShell 2.0 이상)
+  PC 점검 도우미 v6.1  (Windows XP ~ 11, 32/64비트, PowerShell 2.0 이상)
   - USB: "시작.bat"을 더블클릭 → 보고서와 기록은 USB에 저장
   - 인터넷: 명령어 한 줄(run.ps1) → 보고서와 기록은 고객 PC 바탕화면의 "PC점검도우미" 폴더에 저장
 #>
@@ -15,7 +15,7 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
-$KitVersion     = '6.0'
+$KitVersion     = '6.1'
 $OldDriverYears = 2
 
 $ScriptPath = $MyInvocation.MyCommand.Path
@@ -26,7 +26,7 @@ $DataRoot  = $DataRoot.TrimEnd('\')                   # "E:\" → "E:" (명령�
 $ReportDir = Join-Path $DataRoot '보고서'
 $LogDir    = Join-Path $DataRoot '기록'
 
-foreach ($lib in 'Compat', 'Common', 'SystemInfo', 'Performance', 'Health', 'Security', 'Snmp', 'Printer', 'Customer', 'PrinterRecord', 'ScanFolder', 'PrinterTools', 'NetworkDiag', 'WifiPrinter', 'IpCheck', 'Optimize', 'Report', 'FinishCheck', 'UsbTools', 'AllInOne', 'EasyText', 'Guide', 'History', 'WrapUp') {
+foreach ($lib in 'Compat', 'Common', 'SystemInfo', 'Performance', 'Health', 'Security', 'Snmp', 'Printer', 'Customer', 'PrinterRecord', 'ScanFolder', 'PrinterTools', 'NetworkDiag', 'WifiPrinter', 'IpCheck', 'Optimize', 'Report', 'FinishCheck', 'UsbTools', 'AllInOne', 'EasyText', 'Guide', 'History', 'WrapUp', 'VisitStart') {
     . (Join-Path $KitDir "lib\$lib.ps1")
 }
 
@@ -104,6 +104,8 @@ function Show-Dashboard {
     if ($up.Days -ge 7) { Write-Host '  → 오래 켜져 있었습니다. 가능하면 "다시 시작"으로 재부팅을 권합니다.' -ForegroundColor Yellow }
     $c = Get-CustomerInfo
     if ($c -and $c.Company) { Write-Host "  고객: $($c.Company) $($c.Person)  (다른 고객이면 6-1에서 바꾸세요)" -ForegroundColor DarkGray }
+    $ask = Get-AskText
+    if ($ask) { Write-Host "  고객 확인: $ask" -ForegroundColor $(if ($ask -like '재부팅 불가*') { 'Yellow' } else { 'DarkGray' }) }
     $tn = Get-TodoNotice
     if ($tn) { Write-Host "  $tn" -ForegroundColor Yellow }
     $bn = Get-BackupNotice
@@ -227,6 +229,9 @@ if ($AllInOne) {
 
 while ($true) {
     Show-Header
+    Write-Host '  S. ' -NoNewline -ForegroundColor Cyan
+    Write-Host (Format-Pad '방문 시작' 18) -NoNewline -ForegroundColor Cyan
+    Write-Host '★ 도착하면: 고객 정보 · 남겨 둔 할 일 · 올인원 점검을 차례대로' -ForegroundColor Cyan
     Write-Host '  A. ' -NoNewline -ForegroundColor Cyan
     Write-Host (Format-Pad '올인원 점검' 18) -NoNewline -ForegroundColor Cyan
     Write-Host '★ PC·네트워크·프린터를 한 번에 진단하고 결과 보기' -ForegroundColor Cyan
@@ -246,6 +251,7 @@ while ($true) {
     $choice = ([string](Read-Host '  번호를 고르세요')).Trim()
     if ($choice -eq '0') { exit }
     if ($choice -match '^(a|ㅁ|올인원)$') { Invoke-AllInOne | Out-Host; Wait-Enter '처음 메뉴로'; continue }
+    if ($choice -match '^(s|ㄴ|시작)$') { Invoke-VisitStart | Out-Host; Wait-Enter '처음 메뉴로'; continue }
     if ($choice -match '^(f|ㄹ|마무리)$') { Invoke-WrapUp | Out-Host; Wait-Enter '처음 메뉴로'; continue }
 
     if ($choice -match '^(\d)\s*[-. ]?\s*(\d+)$' -and [int]$Matches[1] -ge 1 -and [int]$Matches[1] -le $MainMenu.Count) {

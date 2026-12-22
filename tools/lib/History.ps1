@@ -237,10 +237,10 @@ function Get-DocLinks($names) {
     return '<ul>' + ((@($names | ForEach-Object { "<li><a href='$([Uri]::EscapeDataString($_))'>$(Enc $_)</a></li>" })) -join '') + '</ul>'
 }
 
-function Show-CompanyHistory {
+function Show-CompanyHistory([string]$company = '') {
     Write-Host ''
     Write-Host ' ===== 고객사별 이력 =====' -ForegroundColor White
-    $co = Select-Company
+    $co = if ($company) { New-Obj @{ CKey = (Get-CompanyKey $company); Name = $company } } else { Select-Company }
     if (-not $co) { return }
     Write-Host '  기록을 모으는 중...' -ForegroundColor DarkGray
     $visits = @(Get-CustomerVisits | Where-Object { $_.CKey -eq $co.CKey } | ForEach-Object { Get-VisitRecord $_.Key })
