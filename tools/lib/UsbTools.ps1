@@ -3,7 +3,7 @@
 $KitRepo      = 'rlatjsdyd02-dot/pc-check-helper'
 $KitBranch    = 'main'
 $KitCopyItems = @('시작.bat', '올인원점검.bat', '사용법.txt', 'tools')
-$BackupItems  = @('기록', '보고서', '프린터설정')
+$BackupItems  = @('기록', '보고서', '프린터설정', '회사정보')
 
 # ================================================================ 1. 업데이트
 function Get-KitFolderVersion([string]$root) {

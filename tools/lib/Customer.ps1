@@ -112,6 +112,7 @@ function New-CustomerReport {
  .btn{padding:8px 16px;font-size:14px;margin:8px 0}
 </style></head><body>
 <div class="noprint"><button class="btn" onclick="window.print()">인쇄 / PDF로 저장</button></div>
+$(Get-CompanyHeader)
 <h1>PC·프린터 작업 확인서</h1>
 <div class="meta">$($stamp.ToString('yyyy년 M월 d일'))</div>
 <h2>작업 정보</h2>

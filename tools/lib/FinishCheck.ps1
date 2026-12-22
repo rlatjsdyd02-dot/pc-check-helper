@@ -108,6 +108,7 @@ function Invoke-FinishCheck {
     } else { Write-Host '  모두 확인했습니다.' -ForegroundColor Green }
     Write-WorkLog "설치 마무리 점검: $name (확인 $(@($rows | Where-Object { $_.Result -eq '확인' }).Count), 남은 일 $($left.Count))"
     if (Test-Yes (Read-Host '  이 결과를 넣어 작업 확인서(6-2)를 지금 만들까요? (Y/N)')) { New-CustomerReport }
+    if (Test-Yes (Read-Host '  고객에게 드릴 프린터 사용 안내문을 만들까요? (Y/N)')) { New-PrinterGuide $name }
 }
 
 # 작업 확인서에 넣을 부분 (점검하지 않았으면 빈 문자열)

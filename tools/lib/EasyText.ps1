@@ -189,7 +189,7 @@ function Save-EasyReport($res, $fixed, [bool]$stale) {
         " .t{font-size:19px;font-weight:bold} .tag{font-size:13px;font-weight:normal;background:#555;color:#fff;padding:2px 8px;margin-right:8px} .pn{color:#666;font-size:14px} .todo{margin-top:6px} .todo b{color:#1a5fb4;margin-right:4px}" +
         " .good{list-style:none;padding:0} .good li{border-left:6px solid #2a2;background:#f3faf3;padding:8px 16px;margin:6px 0} .note2{background:#eef4ff;padding:10px 14px}"
     $html = "<!DOCTYPE html><html lang='ko'><head><meta http-equiv='Content-Type' content='text/html; charset=utf-8'><title>점검 결과 안내</title><style>$(Get-ReportCss)$css</style></head><body>" +
-        "<div class='noprint'><button class='btn' onclick='window.print()'>인쇄 / PDF로 저장</button></div><h1>점검 결과 안내</h1><div class='meta'>$co$($res.Time.ToString('yyyy년 M월 d일 HH:mm'))$tech</div>" + $sb.ToString() +
+        "<div class='noprint'><button class='btn' onclick='window.print()'>인쇄 / PDF로 저장</button></div>$(Get-CompanyHeader)<h1>점검 결과 안내</h1><div class='meta'>$co$($res.Time.ToString('yyyy년 M월 d일 HH:mm'))$tech</div>" + $sb.ToString() +
         "<p class='meta'>궁금한 점은 담당 기사에게 편하게 물어보세요.</p></body></html>"
     Initialize-Dir $ReportDir
     $path = Join-Path $ReportDir ('고객결과지_{0}_{1}.html' -f (Get-Date).ToString('yyyyMMdd_HHmmss'), (ConvertTo-SafeFileName $env:COMPUTERNAME))
@@ -282,6 +282,7 @@ $EasyWork = @(
     '^스캔 폴더 설정: .*계정 (.+?)( 새로 만듦)?\)$', '스캔한 파일이 이 PC로 들어오게 설정했습니다 (사용 계정: {1}{2})',
     '^네트워크 프로필 변경', '같은 사무실 기기끼리 연결할 수 있게 설정했습니다',
     '^스캔 설정 지움', '스캔한 파일을 받던 설정을 지웠습니다',
+    '^프린터 사용 안내문: (.+)$', '프린터 사용 안내문을 만들었습니다: {1}',
     '^복원 지점 생성', '문제가 생기면 되돌릴 수 있게 지금 상태를 저장했습니다',
     '^시스템 보호 켬', 'PC를 이전 상태로 되돌리는 기능을 켰습니다'
 )
