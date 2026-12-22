@@ -1,6 +1,6 @@
 ﻿#requires -version 2.0
 <#
-  PC 점검 도우미 v5.8  (Windows XP ~ 11, 32/64비트, PowerShell 2.0 이상)
+  PC 점검 도우미 v5.9  (Windows XP ~ 11, 32/64비트, PowerShell 2.0 이상)
   - USB: "시작.bat"을 더블클릭 → 보고서와 기록은 USB에 저장
   - 인터넷: 명령어 한 줄(run.ps1) → 보고서와 기록은 고객 PC 바탕화면의 "PC점검도우미" 폴더에 저장
 #>
@@ -15,7 +15,7 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
-$KitVersion     = '5.8'
+$KitVersion     = '5.9'
 $OldDriverYears = 2
 
 $ScriptPath = $MyInvocation.MyCommand.Path
@@ -26,7 +26,7 @@ $DataRoot  = $DataRoot.TrimEnd('\')                   # "E:\" → "E:" (명령�
 $ReportDir = Join-Path $DataRoot '보고서'
 $LogDir    = Join-Path $DataRoot '기록'
 
-foreach ($lib in 'Compat', 'Common', 'SystemInfo', 'Performance', 'Health', 'Security', 'Snmp', 'Printer', 'Customer', 'PrinterRecord', 'ScanFolder', 'PrinterTools', 'NetworkDiag', 'WifiPrinter', 'IpCheck', 'Optimize', 'Report', 'FinishCheck', 'UsbTools', 'AllInOne', 'EasyText', 'Guide') {
+foreach ($lib in 'Compat', 'Common', 'SystemInfo', 'Performance', 'Health', 'Security', 'Snmp', 'Printer', 'Customer', 'PrinterRecord', 'ScanFolder', 'PrinterTools', 'NetworkDiag', 'WifiPrinter', 'IpCheck', 'Optimize', 'Report', 'FinishCheck', 'UsbTools', 'AllInOne', 'EasyText', 'Guide', 'History') {
     . (Join-Path $KitDir "lib\$lib.ps1")
 }
 
@@ -104,6 +104,8 @@ function Show-Dashboard {
     if ($up.Days -ge 7) { Write-Host '  → 오래 켜져 있었습니다. 가능하면 "다시 시작"으로 재부팅을 권합니다.' -ForegroundColor Yellow }
     $c = Get-CustomerInfo
     if ($c -and $c.Company) { Write-Host "  고객: $($c.Company) $($c.Person)  (다른 고객이면 6-1에서 바꾸세요)" -ForegroundColor DarkGray }
+    $tn = Get-TodoNotice
+    if ($tn) { Write-Host "  $tn" -ForegroundColor Yellow }
     $bn = Get-BackupNotice
     if ($bn) { Write-Host "  $bn" -ForegroundColor Yellow }
 }
@@ -148,14 +150,16 @@ $MainMenu = @(
         (New-MenuItem 'Wi-Fi 프린터 관리 (끊김·IP 바뀜·공유기 교체)' 'Invoke-WifiPrinterMenu'),
         (New-MenuItem 'IP 충돌 확인 (겹치는 IP · 빈 IP 추천)' 'Invoke-IpConflictMenu')) }),
     (New-Obj @{ Title = '네트워크 진단';      Hint = '"인터넷이 안 돼요" - 원인 찾기 + 해결';                 Action = 'Invoke-NetworkDiagnosis'; Items = @() }),
-    (New-Obj @{ Title = '고객 · 업무 일지';   Hint = '고객 정보 · 작업 확인서 · 쉬운 결과지 · 사용 안내문 · 업무 일지';         Action = ''; Items = @(
+    (New-Obj @{ Title = '고객 · 업무 일지';   Hint = '고객 정보 · 작업 확인서 · 쉬운 결과지 · 사용 안내문 · 업무 일지 · 고객사 이력 · 할 일';         Action = ''; Items = @(
         (New-MenuItem '고객 정보 입력' 'Set-CustomerInfo'),
         (New-MenuItem '고객용 작업 확인서 만들기 (인쇄 / PDF)' 'New-CustomerReport'),
         (New-MenuItem '하루 작업 모아 보기 (업무 일지)' 'Invoke-DailySummary'),
         (New-MenuItem '새 방문 시작 (같은 PC에서 기록을 따로)' 'Invoke-NewVisit'),
         (New-MenuItem '고객용 쉬운 결과지 열기' 'Open-EasyReport'),
         (New-MenuItem '프린터 사용 안내문 만들기 (고객에게 드리는 한 장)' 'New-PrinterGuide'),
-        (New-MenuItem '회사 정보 넣기 (문서에 이름·로고·연락처)' 'Set-CompanyInfo')) }),
+        (New-MenuItem '회사 정보 넣기 (문서에 이름·로고·연락처)' 'Set-CompanyInfo'),
+        (New-MenuItem '고객사별 이력 (상호로 찾기: 지난 방문·프린터·점검·문서)' 'Show-CompanyHistory'),
+        (New-MenuItem '할 일 메모 (다시 방문하면 알려 줌)' 'Invoke-TodoMenu')) }),
     (New-Obj @{ Title = '복원 지점 만들기';   Hint = '정리 작업 전 권장';                                    Action = 'New-RestorePoint'; Items = @() }),
     (New-Obj @{ Title = '보고서 폴더 열기';   Hint = '';                                                     Action = 'Open-ReportFolder'; Items = @() }),
     (New-Obj @{ Title = 'USB 관리';           Hint = '업데이트 · 기록 백업 · 되살리기';                      Action = ''; Items = @(
