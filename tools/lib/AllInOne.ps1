@@ -124,10 +124,16 @@ function Show-AllInOne($res) {
 
 # 전후 비교: 숫자만 달라진 같은 항목은 같은 것으로 봅니다.
 function Get-FindingKey($x) { return $x.Area + '|' + (([string]$x.Text) -replace '[\d.,]+', '#') }
+# 영역 + 프린터 이름
+function Get-FindingScope($x) { $n = ''; if ($x.Area -eq '프린터' -and $x.Text -match '^\[(.+?)\] ') { $n = $Matches[1] }; return $x.Area + '|' + $n }
 function Compare-AllInOne($first, $last) {
     $b = @($first.Findings | Where-Object { $_.Level -ne 'ok' }); $a = @($last.Findings | Where-Object { $_.Level -ne 'ok' })
     $bk = @($b | ForEach-Object { Get-FindingKey $_ }); $ak = @($a | ForEach-Object { Get-FindingKey $_ })
-    New-Obj @{ Fixed = @($b | Where-Object { -not ($ak -contains (Get-FindingKey $_)) }); New = @($a | Where-Object { -not ($bk -contains (Get-FindingKey $_)) }); Left = $a.Count }
+    $new = @($a | Where-Object { -not ($bk -contains (Get-FindingKey $_)) })
+    # 새 문제가 생겼거나 진단을 못 끝낸 곳은 항목이 안 보여도 해결됐다고 할 수 없음 (예: 프린터가 꺼져서 확인을 건너뜀)
+    $unsure = @($new | Where-Object { $_.Level -eq 'bad' -or $_.Text -like '*진단을 끝내지 못했습니다*' } | ForEach-Object { Get-FindingScope $_ })
+    $gone = @($b | Where-Object { -not ($ak -contains (Get-FindingKey $_)) })
+    New-Obj @{ Fixed = @($gone | Where-Object { -not ($unsure -contains (Get-FindingScope $_)) -and -not ($unsure -contains ($_.Area + '|')) }); New = $new; Left = $a.Count }
 }
 
 function Save-AllInOneReport($first, $last, $cmp) {
@@ -230,12 +236,14 @@ function Invoke-AllInOne {
     if (-not $NoOpen) { Start-Process $path }
     Write-Host ''
     $done = [int]@(Invoke-AllInOneFixes $first.Findings)[-1]
+    $res = $first; $fixed = @(); $stale = ($done -gt 0)
     if ($done -gt 0) {
         Write-Host ''
         if (Test-Yes (Read-Host '  다시 점검해서 전후를 비교할까요? 30초~2분 (Y/N)')) {
             $last = Get-AllInOne
             Save-AllInOneState $last
             $cmp = Compare-AllInOne $first $last
+            $res = $last; $fixed = $cmp.Fixed; $stale = $false
             Show-AllInOne $last
             Write-Host "  해결 $($cmp.Fixed.Count)건, 새로 나옴 $($cmp.New.Count)건, 남은 것 $($cmp.Left)건" -ForegroundColor Cyan
             foreach ($x in $cmp.Fixed) { Write-Host "   [해결] $($x.Area): $($x.Text)" -ForegroundColor Green }
@@ -245,5 +253,9 @@ function Invoke-AllInOne {
             if (-not $NoOpen) { Start-Process $path }
         }
     }
-    Write-Host '  이 결과는 작업 확인서(6-2)에도 들어갑니다.' -ForegroundColor DarkGray
+    Write-Host ''
+    $easy = Save-EasyReport $res $fixed $stale
+    Write-Host "  고객용 쉬운 결과지 저장: $easy" -ForegroundColor Green
+    if (Test-Yes (Read-Host '  고객에게 보여 줄 쉬운 결과지를 열까요? (Y/N)')) { if (-not $NoOpen) { Start-Process $easy } }
+    Write-Host '  결과지는 6-5에서 다시 열 수 있고, 점검 결과는 작업 확인서(6-2)에도 들어갑니다.' -ForegroundColor DarkGray
 }
