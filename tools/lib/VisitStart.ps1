@@ -38,6 +38,7 @@ function Get-NextHints([string]$purpose) {
     $h = @()
     if ($purpose -match '안\s*(됨|돼|되|나)|인쇄\s*(불가|오류)|막힘|걸림|줄|번짐') { if ($purpose -match '인쇄|출력|프린터|복합기') { $h += '4-1 인쇄 문제 자동 진단' } }
     if ($purpose -match '(?<!공유기\s*)설치|(프린터|복합기)\s*교체') { $h += '4-3 네트워크 프린터 찾기 → 4-4 프린터 설치 마법사' }
+    if ($purpose -match '오류|에러|코드') { $h += '4-16 오류 코드 메모장' }
     if ($purpose -match '스캔') { $h += '4-10 스캔 폴더 설정' }
     if ($purpose -match '공유(?!기)') { $h += '4-11 프린터 공유' }
     if ($purpose -match '인터넷|네트워크') { $h += '5 네트워크 진단' }

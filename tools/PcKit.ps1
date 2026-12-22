@@ -1,6 +1,6 @@
 ﻿#requires -version 2.0
 <#
-  PC 점검 도우미 v6.1  (Windows XP ~ 11, 32/64비트, PowerShell 2.0 이상)
+  PC 점검 도우미 v6.2  (Windows XP ~ 11, 32/64비트, PowerShell 2.0 이상)
   - USB: "시작.bat"을 더블클릭 → 보고서와 기록은 USB에 저장
   - 인터넷: 명령어 한 줄(run.ps1) → 보고서와 기록은 고객 PC 바탕화면의 "PC점검도우미" 폴더에 저장
 #>
@@ -15,7 +15,7 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
-$KitVersion     = '6.1'
+$KitVersion     = '6.2'
 $OldDriverYears = 2
 
 $ScriptPath = $MyInvocation.MyCommand.Path
@@ -26,7 +26,7 @@ $DataRoot  = $DataRoot.TrimEnd('\')                   # "E:\" → "E:" (명령�
 $ReportDir = Join-Path $DataRoot '보고서'
 $LogDir    = Join-Path $DataRoot '기록'
 
-foreach ($lib in 'Compat', 'Common', 'SystemInfo', 'Performance', 'Health', 'Security', 'Snmp', 'Printer', 'Customer', 'PrinterRecord', 'ScanFolder', 'PrinterTools', 'NetworkDiag', 'WifiPrinter', 'IpCheck', 'Optimize', 'Report', 'FinishCheck', 'UsbTools', 'AllInOne', 'EasyText', 'Guide', 'History', 'WrapUp', 'VisitStart') {
+foreach ($lib in 'Compat', 'Common', 'SystemInfo', 'Performance', 'Health', 'Security', 'Snmp', 'Printer', 'Customer', 'PrinterRecord', 'ScanFolder', 'PrinterTools', 'NetworkDiag', 'WifiPrinter', 'IpCheck', 'Optimize', 'Report', 'FinishCheck', 'UsbTools', 'AllInOne', 'EasyText', 'Guide', 'History', 'WrapUp', 'VisitStart', 'ErrorBook') {
     . (Join-Path $KitDir "lib\$lib.ps1")
 }
 
@@ -135,7 +135,7 @@ $MainMenu = @(
         (New-MenuItem '시스템 파일 검사·복구 (15~40분)' 'Invoke-SystemFileCheck'),
         (New-MenuItem 'Windows 업데이트 찌꺼기 정리' 'Invoke-ComponentCleanup'),
         (New-MenuItem '최적화 되돌리기' 'Invoke-OptimizeUndo')) }),
-    (New-Obj @{ Title = '프린터';             Hint = '진단 · 설치 · 여러 PC · 기록 카드 · 스캔 폴더 · 공유 · 마무리 점검';    Action = ''; Items = @(
+    (New-Obj @{ Title = '프린터';             Hint = '진단 · 설치 · 여러 PC · 기록 카드 · 스캔 폴더 · 공유 · 마무리 점검 · 오류 코드';    Action = ''; Items = @(
         (New-MenuItem '인쇄 문제 자동 진단 ("인쇄가 안 돼요")' 'Invoke-PrintDiagnosis'),
         (New-MenuItem '테스트 페이지 인쇄 (결과 확인)' 'Invoke-TestPrint'),
         (New-MenuItem '네트워크 프린터 찾기 (모델·잔량·웹 관리 페이지)' 'Invoke-PrinterFinder'),
@@ -150,7 +150,8 @@ $MainMenu = @(
         (New-MenuItem '안 쓰는 프린터·드라이버·포트 정리' 'Invoke-PrinterCleanup'),
         (New-MenuItem '설치 마무리 점검 (떠나기 전 확인)' 'Invoke-FinishCheck'),
         (New-MenuItem 'Wi-Fi 프린터 관리 (끊김·IP 바뀜·공유기 교체)' 'Invoke-WifiPrinterMenu'),
-        (New-MenuItem 'IP 충돌 확인 (겹치는 IP · 빈 IP 추천)' 'Invoke-IpConflictMenu')) }),
+        (New-MenuItem 'IP 충돌 확인 (겹치는 IP · 빈 IP 추천)' 'Invoke-IpConflictMenu'),
+        (New-MenuItem '오류 코드 메모장 (찾기 / 적기)' 'Invoke-ErrorBook')) }),
     (New-Obj @{ Title = '네트워크 진단';      Hint = '"인터넷이 안 돼요" - 원인 찾기 + 해결';                 Action = 'Invoke-NetworkDiagnosis'; Items = @() }),
     (New-Obj @{ Title = '고객 · 업무 일지';   Hint = '고객 정보 · 작업 확인서 · 쉬운 결과지 · 사용 안내문 · 업무 일지 · 고객사 이력 · 할 일';         Action = ''; Items = @(
         (New-MenuItem '고객 정보 입력' 'Set-CustomerInfo'),
