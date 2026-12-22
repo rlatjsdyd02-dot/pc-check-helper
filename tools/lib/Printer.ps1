@@ -662,6 +662,7 @@ function Invoke-PrinterInstall([string]$Ip, [string]$Model) {
     Write-Host ' 7) 설치 기록 카드' -ForegroundColor White
     [void](New-InstallCard $name $testRes)
     if (Test-Yes (Read-Host ' 8) 다른 PC에도 같은 프린터를 설치하나요? 설정을 USB에 저장하면 메뉴 4-5로 바로 설치됩니다 (Y/N)')) { [void](Save-PrinterProfile $name) }
+    Write-Host ' 떠나기 전에 메뉴 4-13(설치 마무리 점검)으로 빠뜨린 것이 없는지 확인하세요.' -ForegroundColor DarkGray
 }
 
 # ---------------------------------------------------------------- 연결 방식 바꾸기 (WSD 등 → 고정 IP 포트)

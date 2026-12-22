@@ -5,12 +5,10 @@
   - USB에 있는 "보고서", "기록", "드라이버" 폴더는 건드리지 않습니다.
 #>
 $ErrorActionPreference = 'Stop'
-$Repo   = 'rlatjsdyd02-dot/pc-check-helper'
-$Branch = 'main'
 $KitDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $LocalRoot = Split-Path -Parent $KitDir
-$CopyItems = @('시작.bat', '사용법.txt', 'tools')
 . (Join-Path $KitDir 'lib\Compat.ps1')
+. (Join-Path $KitDir 'lib\UsbTools.ps1')
 
 function Get-UsbDrives {
     $letters = New-Object System.Collections.ArrayList
@@ -63,47 +61,26 @@ if ((Test-Path -LiteralPath "$target\tools") -and -not (Test-Path -LiteralPath "
 }
 
 # 원본 준비: GitHub 최신 버전 → 실패하면 이 폴더
-$source = $LocalRoot
-$tmp = Join-Path $env:TEMP ('PcKitUsb_' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$source = $LocalRoot; $tmp = ''
 try {
     Write-Host ' GitHub에서 최신 버전을 받는 중...' -ForegroundColor Cyan
-    Save-WebFile "https://github.com/$Repo/archive/refs/heads/$Branch.zip" "$tmp.zip"
-    Expand-ZipFile "$tmp.zip" $tmp
-    $top = Get-DirItems $tmp | Select-Object -First 1
-    if (-not $top -or -not (Test-Path -LiteralPath (Join-Path $top.FullName 'tools\PcKit.ps1'))) { throw '받은 파일이 올바르지 않습니다.' }
-    $source = $top.FullName
-    Write-Host ' 최신 버전을 받았습니다.' -ForegroundColor Green
+    $n = Get-LatestKit
+    $source = $n.Root; $tmp = $n.Tmp
+    Write-Host " 최신 버전을 받았습니다 (v$($n.Version))." -ForegroundColor Green
 } catch {
     Write-Host " GitHub에서 받지 못해 이 PC의 파일로 만듭니다. ($($_.Exception.Message))" -ForegroundColor Yellow
-    $source = $LocalRoot
 }
 
 try {
-    Write-Host " $target 에 복사하는 중..." -ForegroundColor Cyan
-    if (Test-Path -LiteralPath "$target\tools\PcKit.ps1") { Remove-Item -LiteralPath "$target\tools" -Recurse -Force }
-    foreach ($item in $CopyItems) {
-        $src = Join-Path $source $item
-        if (-not (Test-Path -LiteralPath $src)) { throw "원본에 '$item'이 없습니다: $src" }
-        Copy-Item -LiteralPath $src -Destination $target -Recurse -Force
-    }
-    $drvDir = Join-Path $target '드라이버'
-    if (-not (Test-Path -LiteralPath $drvDir)) {
-        New-Item -ItemType Directory -Path $drvDir | Out-Null
-        $readme = "이 폴더에 제조사 프린터 드라이버를 압축 풀어서 넣어 두세요.`r`n(.inf 파일이 들어 있는 폴더째로 넣으면 됩니다. 32비트/64비트 둘 다 넣어 두면 좋습니다.)`r`n메뉴 4-4 '프린터 설치 마법사'가 여기서 드라이버를 찾습니다.`r`n"
-        Write-Utf8File (Join-Path $drvDir '여기에_드라이버_넣기.txt') $readme
-    }
-    $ver = ''
-    $m = [regex]::Match([string](Read-TextFile (Join-Path $target 'tools\PcKit.ps1')), "KitVersion\s*=\s*'([^']+)'")
-    if ($m.Success) { $ver = $m.Groups[1].Value }
+    Write-Host " $target 에 복사하는 중... USB를 빼지 마세요." -ForegroundColor Cyan
+    Install-KitFiles $source $target
     Write-Host ''
-    Write-Host " 완료: $target 에 PC 점검 도우미 v$ver 를 넣었습니다." -ForegroundColor Green
+    Write-Host " 완료: $target 에 PC 점검 도우미 v$(Get-KitFolderVersion $target) 를 넣었습니다." -ForegroundColor Green
     Write-Host ' 고객 PC에서는 USB의 "시작.bat"을 더블클릭하면 됩니다.'
-    Write-Host " 프린터 드라이버는 $drvDir 폴더에 넣어 두세요." -ForegroundColor DarkGray
+    Write-Host " 프린터 드라이버는 $(Join-Path $target '드라이버') 폴더에 넣어 두세요." -ForegroundColor DarkGray
+    Write-Host ' 다음부터는 USB에서 메뉴 9-1로도 업데이트할 수 있습니다.' -ForegroundColor DarkGray
 } catch {
     Write-Host " 실패: $($_.Exception.Message)" -ForegroundColor Red
-} finally {
-    Remove-Item -LiteralPath "$tmp.zip" -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
-}
+} finally { Remove-KitDownload $tmp }
 Write-Host ''
 [void](Read-Host ' 엔터를 누르면 닫힙니다')

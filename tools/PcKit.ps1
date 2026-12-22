@@ -1,6 +1,6 @@
 ﻿#requires -version 2.0
 <#
-  PC 점검 도우미 v5.1  (Windows XP ~ 11, 32/64비트, PowerShell 2.0 이상)
+  PC 점검 도우미 v5.2  (Windows XP ~ 11, 32/64비트, PowerShell 2.0 이상)
   - USB: "시작.bat"을 더블클릭 → 보고서와 기록은 USB에 저장
   - 인터넷: 명령어 한 줄(run.ps1) → 보고서와 기록은 고객 PC 바탕화면의 "PC점검도우미" 폴더에 저장
 #>
@@ -14,7 +14,7 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
-$KitVersion     = '5.1'
+$KitVersion     = '5.2'
 $OldDriverYears = 2
 
 $ScriptPath = $MyInvocation.MyCommand.Path
@@ -25,7 +25,7 @@ $DataRoot  = $DataRoot.TrimEnd('\')                   # "E:\" → "E:" (명령�
 $ReportDir = Join-Path $DataRoot '보고서'
 $LogDir    = Join-Path $DataRoot '기록'
 
-foreach ($lib in 'Compat', 'Common', 'SystemInfo', 'Performance', 'Health', 'Security', 'Snmp', 'Printer', 'Customer', 'PrinterRecord', 'ScanFolder', 'PrinterTools', 'NetworkDiag', 'Optimize', 'Report') {
+foreach ($lib in 'Compat', 'Common', 'SystemInfo', 'Performance', 'Health', 'Security', 'Snmp', 'Printer', 'Customer', 'PrinterRecord', 'ScanFolder', 'PrinterTools', 'NetworkDiag', 'Optimize', 'Report', 'FinishCheck', 'UsbTools') {
     . (Join-Path $KitDir "lib\$lib.ps1")
 }
 
@@ -102,6 +102,8 @@ function Show-Dashboard {
     if ($up.Days -ge 7) { Write-Host '  → 오래 켜져 있었습니다. 가능하면 "다시 시작"으로 재부팅을 권합니다.' -ForegroundColor Yellow }
     $c = Get-CustomerInfo
     if ($c -and $c.Company) { Write-Host "  고객: $($c.Company) $($c.Person)  (다른 고객이면 6-1에서 바꾸세요)" -ForegroundColor DarkGray }
+    $bn = Get-BackupNotice
+    if ($bn) { Write-Host "  $bn" -ForegroundColor Yellow }
 }
 
 # ---------------------------------------------------------------- 메뉴
@@ -127,7 +129,7 @@ $MainMenu = @(
         (New-MenuItem '시스템 파일 검사·복구 (15~40분)' 'Invoke-SystemFileCheck'),
         (New-MenuItem 'Windows 업데이트 찌꺼기 정리' 'Invoke-ComponentCleanup'),
         (New-MenuItem '최적화 되돌리기' 'Invoke-OptimizeUndo')) }),
-    (New-Obj @{ Title = '프린터';             Hint = '진단 · 설치 · 여러 PC · 기록 카드 · 스캔 폴더 · 공유 · 정리';    Action = ''; Items = @(
+    (New-Obj @{ Title = '프린터';             Hint = '진단 · 설치 · 여러 PC · 기록 카드 · 스캔 폴더 · 공유 · 마무리 점검';    Action = ''; Items = @(
         (New-MenuItem '인쇄 문제 자동 진단 ("인쇄가 안 돼요")' 'Invoke-PrintDiagnosis'),
         (New-MenuItem '테스트 페이지 인쇄 (결과 확인)' 'Invoke-TestPrint'),
         (New-MenuItem '네트워크 프린터 찾기 (모델·잔량·웹 관리 페이지)' 'Invoke-PrinterFinder'),
@@ -139,7 +141,8 @@ $MainMenu = @(
         (New-MenuItem 'Windows 프린터 설정 열기' 'Open-PrinterSettings'),
         (New-MenuItem '스캔 폴더 설정 (복합기 → PC로 스캔)' 'Invoke-ScanFolderSetup'),
         (New-MenuItem '프린터 공유 (공유하기 / 공유 프린터 연결)' 'Invoke-PrinterShareMenu'),
-        (New-MenuItem '안 쓰는 프린터·드라이버·포트 정리' 'Invoke-PrinterCleanup')) }),
+        (New-MenuItem '안 쓰는 프린터·드라이버·포트 정리' 'Invoke-PrinterCleanup'),
+        (New-MenuItem '설치 마무리 점검 (떠나기 전 확인)' 'Invoke-FinishCheck')) }),
     (New-Obj @{ Title = '네트워크 진단';      Hint = '"인터넷이 안 돼요" - 원인 찾기 + 해결';                 Action = 'Invoke-NetworkDiagnosis'; Items = @() }),
     (New-Obj @{ Title = '고객 · 업무 일지';   Hint = '고객 정보 · 작업 확인서 · 하루 작업 모아 보기';         Action = ''; Items = @(
         (New-MenuItem '고객 정보 입력' 'Set-CustomerInfo'),
@@ -147,7 +150,11 @@ $MainMenu = @(
         (New-MenuItem '하루 작업 모아 보기 (업무 일지)' 'Invoke-DailySummary'),
         (New-MenuItem '새 방문 시작 (같은 PC에서 기록을 따로)' 'Invoke-NewVisit')) }),
     (New-Obj @{ Title = '복원 지점 만들기';   Hint = '정리 작업 전 권장';                                    Action = 'New-RestorePoint'; Items = @() }),
-    (New-Obj @{ Title = '보고서 폴더 열기';   Hint = '';                                                     Action = 'Open-ReportFolder'; Items = @() })
+    (New-Obj @{ Title = '보고서 폴더 열기';   Hint = '';                                                     Action = 'Open-ReportFolder'; Items = @() }),
+    (New-Obj @{ Title = 'USB 관리';           Hint = '업데이트 · 기록 백업 · 되살리기';                      Action = ''; Items = @(
+        (New-MenuItem 'USB 업데이트 (GitHub 최신 버전)' 'Invoke-KitUpdate'),
+        (New-MenuItem '기록 백업 (USB → 내 PC, 고객 PC에서는 금지)' 'Invoke-RecordBackup'),
+        (New-MenuItem '백업에서 기록 되살리기 (내 PC → 새 USB)' 'Invoke-RecordRestore')) })
 )
 
 # 한글은 화면에서 두 칸을 차지하므로 칸 수를 직접 세어 줄을 맞춥니다.

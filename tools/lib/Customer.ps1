@@ -1,6 +1,16 @@
 ﻿# 고객 정보 입력과 고객용 1장 보고서
 
 function Get-SettingsPath { Join-Path $DataRoot '설정.txt' }
+
+# 설정 일부만 바꾸고 나머지는 그대로 둡니다.
+function Save-Settings([hashtable]$changes) {
+    Initialize-Dir $DataRoot
+    $h = @{}
+    $old = Read-KeyValueFile (Get-SettingsPath)
+    if ($old) { foreach ($p in $old.PSObject.Properties) { $h[$p.Name] = $p.Value } }
+    foreach ($k in $changes.Keys) { $h[$k] = $changes[$k] }
+    Save-KeyValueFile (Get-SettingsPath) (New-Obj $h)
+}
 function Get-CustomerPath { Get-VisitPath '고객정보' }
 function Get-IssuesPath   { Get-VisitPath '점검요약' }
 
@@ -35,7 +45,7 @@ function Set-CustomerInfo {
 
     $info = New-Obj @{ Tech = $tech; Company = $company; Person = $person; Place = $place; Purpose = $purpose; Time = (Get-Date).ToString('yyyy-MM-dd HH:mm') }
     Save-KeyValueFile (Get-CustomerPath) $info
-    if ($tech) { Initialize-Dir $DataRoot; Save-KeyValueFile (Get-SettingsPath) (New-Obj @{ Tech = $tech }) }
+    if ($tech) { Save-Settings @{ Tech = $tech } }
     Write-Host ' 저장했습니다.' -ForegroundColor Green
     Write-WorkLog "고객 정보 입력: $company"
 }
@@ -119,6 +129,7 @@ function New-CustomerReport {
 $(ConvertTo-KvTable $infoPairs)
 <h2>작업 내용</h2>
 $workHtml
+$(Get-FinishHtml)
 <h2>작업 전후 비교</h2>
 $cmpHtml
 <h2>점검 결과 및 권장 사항</h2>
@@ -202,6 +213,8 @@ function Invoke-DailySummary {
     if ($logs.Count -eq 0) { Write-Host "  $day 작업 기록이 없습니다." -ForegroundColor Yellow; return }
 
     $visits = New-Object System.Collections.ArrayList
+    $set = Read-KeyValueFile (Get-SettingsPath)
+    $myId = if ($set) { [string]$set.MyPcId } else { '' }
     foreach ($lf in $logs) {
         $v = ConvertFrom-VisitKey ($lf.BaseName.Substring('작업기록_'.Length))
         if (-not $v) { continue }
@@ -222,6 +235,8 @@ function Invoke-DailySummary {
             $docs = @()   # 예전 기록은 문서 목록이 없어 누구 것인지 확실하지 않으므로 "그 밖에 만든 문서"에 표시
         }
         $docs = @($docs)
+        # 내 PC에서 백업·업데이트하려고 켠 것은 방문이 아니므로 뺍니다.
+        if ($myId -and $v.Id -eq $myId -and -not ($c -and $c.Company)) { continue }
         [void]$visits.Add((New-Obj @{
             Pc = $(if ($v.Id) { "$pc [$($v.Id)]" } else { $pc }); PcKey = "$pc|$($v.Id)"; Start = $firstT; End = $lastT; Minutes = $mins; Items = $items; Docs = $docs
             Company = $(if ($c) { [string]$c.Company } else { '' }); Person = $(if ($c) { [string]$c.Person } else { '' })
