@@ -185,10 +185,12 @@ function Invoke-ErrorBook {
     while ($true) {
         Write-Host ''
         Write-Host '  코드·제조사·증상으로 찾기 (예: 5B00, 삼성 U1-2320, 종이 걸림)'
-        Write-Host '  N = 새로 적기, L = 내 메모 모두 보기' -ForegroundColor DarkGray
+        Write-Host '  N = 새로 적기, L = 내 메모 모두 보기, X = 동료에게 줄 파일로 내보내기, I = 받은 파일 가져오기' -ForegroundColor DarkGray
         $q = ([string](Read-Host '  찾을 말 (엔터 = 끝)')).Trim()
         if (-not $q) { return }
         if ($q -match '^[Nnㅜ]$') { Add-ErrorMemo; continue }
+        if ($q -match '^[Xxㅌ]$') { Export-ErrorMemos; continue }
+        if ($q -match '^[Iiㅑ]$') { Import-ErrorMemos; continue }
         if ($q -match '^[Llㅣ]$') {
             $all = @(Get-MyErrors | Sort-Object Maker, Model, Code)
             if ($all.Count) { Show-ErrorHits $all } else { Write-Host '  아직 적은 메모가 없습니다. N을 눌러 적어 보세요.' -ForegroundColor Yellow }

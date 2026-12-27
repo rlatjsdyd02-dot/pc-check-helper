@@ -422,11 +422,11 @@ function Resolve-InfString([string]$s, $strings) {
     return $s.Trim('"')
 }
 
-# INF 하나에서 이 PC(32/64비트)에 맞는 프린터 모델 이름 목록
-function Get-InfPrinterModels([string]$infPath) {
+# 프린터 INF 하나를 읽음 (프린터용이 아니면 $null)
+function Read-PrinterInf([string]$infPath) {
     $text = Read-TextFile $infPath
-    if (-not $text) { return @() }
-    if ($text -notmatch '(?im)^\s*Class\s*=\s*Printer' -and $text -notmatch '(?i)4D36E979-E325-11CE-BFC1-08002BE10318') { return @() }
+    if (-not $text) { return $null }
+    if ($text -notmatch '(?im)^\s*Class\s*=\s*Printer' -and $text -notmatch '(?i)4D36E979-E325-11CE-BFC1-08002BE10318') { return $null }
     $sec = Get-InfSections $text
     $strings = @{}
     foreach ($name in @('strings.0412', 'strings')) {
@@ -434,8 +434,26 @@ function Get-InfPrinterModels([string]$infPath) {
             foreach ($l in $sec[$name]) { if ($l -match '^([^=]+?)\s*=\s*"?(.*?)"?\s*$') { $k = $Matches[1].Trim().ToLower(); if (-not $strings.ContainsKey($k)) { $strings[$k] = $Matches[2] } } }
         }
     }
+    return (New-Obj @{ Sec = $sec; Strings = $strings })
+}
+
+# 제조사 줄에 NTx86/NTamd64 같은 구분 표시가 있는지
+function Test-InfDecorated($inf) {
+    if (-not $inf.Sec.ContainsKey('manufacturer')) { return $false }
+    return (@($inf.Sec['manufacturer'] | Where-Object { $_ -match '=.*,\s*nt(x86|amd64|arm64|ia64)' }).Count -gt 0)
+}
+
+# INF 하나에서 이 PC(32/64비트)에 맞는 프린터 모델 이름 목록
+function Get-InfPrinterModels([string]$infPath) {
+    $inf = Read-PrinterInf $infPath
+    if (-not $inf) { return @() }
     $os = Get-OsInfo
     $arch = if ($os.IsArm) { 'ntarm64' } elseif ($os.Is64) { 'ntamd64' } else { 'ntx86' }
+    return @(Get-InfArchModels $inf $arch ([bool]$os.Is64))
+}
+
+function Get-InfArchModels($inf, [string]$arch, [bool]$is64) {
+    $sec = $inf.Sec; $strings = $inf.Strings
     $models = New-Object System.Collections.ArrayList
     if (-not $sec.ContainsKey('manufacturer')) { return @() }
     foreach ($l in $sec['manufacturer']) {
@@ -445,7 +463,7 @@ function Get-InfPrinterModels([string]$infPath) {
         $decos = @($right | Select-Object -Skip 1 | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ })
         $candidates = New-Object System.Collections.ArrayList
         foreach ($d in $decos) { if ($d.StartsWith($arch)) { [void]$candidates.Add("$base.$d") } }
-        if ($candidates.Count -eq 0 -and -not $os.Is64) { [void]$candidates.Add($base) }        # 32비트 옛날 INF
+        if ($candidates.Count -eq 0 -and -not $is64) { [void]$candidates.Add($base) }        # 32비트 옛날 INF
         if ($candidates.Count -eq 0 -and $decos.Count -eq 0) { [void]$candidates.Add($base) }   # 장식 없는 INF
         foreach ($c in $candidates) {
             if (-not $sec.ContainsKey($c)) { continue }

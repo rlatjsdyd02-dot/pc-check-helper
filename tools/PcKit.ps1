@@ -1,6 +1,6 @@
 ﻿#requires -version 2.0
 <#
-  PC 점검 도우미 v6.3  (Windows XP ~ 11, 32/64비트, PowerShell 2.0 이상)
+  PC 점검 도우미 v7.0  (Windows XP ~ 11, 32/64비트, PowerShell 2.0 이상)
   - USB: "시작.bat"을 더블클릭 → 보고서와 기록은 USB에 저장
   - 인터넷: 명령어 한 줄(run.ps1) → 보고서와 기록은 고객 PC 바탕화면의 "PC점검도우미" 폴더에 저장
 #>
@@ -15,7 +15,7 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
-$KitVersion     = '6.3'
+$KitVersion     = '7.0'
 $OldDriverYears = 2
 
 $ScriptPath = $MyInvocation.MyCommand.Path
@@ -26,7 +26,7 @@ $DataRoot  = $DataRoot.TrimEnd('\')                   # "E:\" → "E:" (명령�
 $ReportDir = Join-Path $DataRoot '보고서'
 $LogDir    = Join-Path $DataRoot '기록'
 
-foreach ($lib in 'Compat', 'Common', 'SystemInfo', 'Performance', 'Health', 'Security', 'Snmp', 'Printer', 'Customer', 'PrinterRecord', 'ScanFolder', 'PrinterTools', 'NetworkDiag', 'WifiPrinter', 'IpCheck', 'Optimize', 'Report', 'FinishCheck', 'UsbTools', 'AllInOne', 'EasyText', 'Guide', 'History', 'WrapUp', 'VisitStart', 'ErrorBook', 'SupplyPlan') {
+foreach ($lib in 'Compat', 'Common', 'SystemInfo', 'Performance', 'Health', 'Security', 'Snmp', 'Printer', 'Customer', 'PrinterRecord', 'ScanFolder', 'PrinterTools', 'NetworkDiag', 'WifiPrinter', 'IpCheck', 'Optimize', 'Report', 'FinishCheck', 'UsbTools', 'AllInOne', 'EasyText', 'Guide', 'History', 'WrapUp', 'VisitStart', 'ErrorBook', 'SupplyPlan', 'QuickMenu', 'Practice', 'PrinterSwap', 'DriverShelf', 'Planner', 'MemoShare', 'Leftover', 'SelfCheck') {
     . (Join-Path $KitDir "lib\$lib.ps1")
 }
 
@@ -137,7 +137,7 @@ $MainMenu = @(
         (New-MenuItem '시스템 파일 검사·복구 (15~40분)' 'Invoke-SystemFileCheck'),
         (New-MenuItem 'Windows 업데이트 찌꺼기 정리' 'Invoke-ComponentCleanup'),
         (New-MenuItem '최적화 되돌리기' 'Invoke-OptimizeUndo')) }),
-    (New-Obj @{ Title = '프린터';             Hint = '진단 · 설치 · 여러 PC · 기록 카드 · 스캔 폴더 · 공유 · 마무리 점검 · 오류 코드';    Action = ''; Items = @(
+    (New-Obj @{ Title = '프린터';             Hint = '진단 · 설치 · 여러 PC · 기록 카드 · 스캔 폴더 · 공유 · 마무리 점검 · 오류 코드 · 교체';    Action = ''; Items = @(
         (New-MenuItem '인쇄 문제 자동 진단 ("인쇄가 안 돼요")' 'Invoke-PrintDiagnosis'),
         (New-MenuItem '테스트 페이지 인쇄 (결과 확인)' 'Invoke-TestPrint'),
         (New-MenuItem '네트워크 프린터 찾기 (모델·잔량·웹 관리 페이지)' 'Invoke-PrinterFinder'),
@@ -153,9 +153,10 @@ $MainMenu = @(
         (New-MenuItem '설치 마무리 점검 (떠나기 전 확인)' 'Invoke-FinishCheck'),
         (New-MenuItem 'Wi-Fi 프린터 관리 (끊김·IP 바뀜·공유기 교체)' 'Invoke-WifiPrinterMenu'),
         (New-MenuItem 'IP 충돌 확인 (겹치는 IP · 빈 IP 추천)' 'Invoke-IpConflictMenu'),
-        (New-MenuItem '오류 코드 메모장 (찾기 / 적기)' 'Invoke-ErrorBook')) }),
+        (New-MenuItem '오류 코드 메모장 (찾기 / 적기 / 동료와 나누기)' 'Invoke-ErrorBook'),
+        (New-MenuItem '프린터 교체 도우미 (헌 프린터 설정을 새 프린터로)' 'Invoke-PrinterSwap')) }),
     (New-Obj @{ Title = '네트워크 진단';      Hint = '"인터넷이 안 돼요" - 원인 찾기 + 해결';                 Action = 'Invoke-NetworkDiagnosis'; Items = @() }),
-    (New-Obj @{ Title = '고객 · 업무 일지';   Hint = '고객 정보 · 작업 확인서 · 쉬운 결과지 · 사용 안내문 · 업무 일지 · 고객사 이력 · 할 일 · 소모품 예정';         Action = ''; Items = @(
+    (New-Obj @{ Title = '고객 · 업무 일지';   Hint = '고객 정보 · 작업 확인서 · 쉬운 결과지 · 사용 안내문 · 업무 일지 · 고객사 이력 · 할 일 · 소모품 예정 · 준비물 · 월간';         Action = ''; Items = @(
         (New-MenuItem '고객 정보 입력' 'Set-CustomerInfo'),
         (New-MenuItem '고객용 작업 확인서 만들기 (인쇄 / PDF)' 'New-CustomerReport'),
         (New-MenuItem '하루 작업 모아 보기 (업무 일지)' 'Invoke-DailySummary'),
@@ -165,13 +166,18 @@ $MainMenu = @(
         (New-MenuItem '회사 정보 넣기 (문서에 이름·로고·연락처)' 'Set-CompanyInfo'),
         (New-MenuItem '고객사별 이력 (상호로 찾기: 지난 방문·프린터·점검·문서)' 'Show-CompanyHistory'),
         (New-MenuItem '할 일 메모 (다시 방문하면 알려 줌)' 'Invoke-TodoMenu'),
-        (New-MenuItem '소모품 교체 예정 목록 (곧 떨어질 고객사)' 'Invoke-SupplyPlan')) }),
+        (New-MenuItem '소모품 교체 예정 목록 (곧 떨어질 고객사)' 'Invoke-SupplyPlan'),
+        (New-MenuItem '방문 전 준비물 목록 (오늘 갈 고객사)' 'Invoke-PrepList'),
+        (New-MenuItem '월간 정리 (한 달 방문·설치·자주 나온 문제)' 'Invoke-MonthlyReport')) }),
     (New-Obj @{ Title = '복원 지점 만들기';   Hint = '정리 작업 전 권장';                                    Action = 'New-RestorePoint'; Items = @() }),
     (New-Obj @{ Title = '보고서 폴더 열기';   Hint = '';                                                     Action = 'Open-ReportFolder'; Items = @() }),
-    (New-Obj @{ Title = 'USB 관리';           Hint = '업데이트 · 기록 백업 · 되살리기';                      Action = ''; Items = @(
+    (New-Obj @{ Title = 'USB 관리';           Hint = '업데이트 · 기록 백업 · 되살리기 · 드라이버 폴더 · 남은 기록 · 자가 점검';                      Action = ''; Items = @(
         (New-MenuItem 'USB 업데이트 (GitHub 최신 버전)' 'Invoke-KitUpdate'),
         (New-MenuItem '기록 백업 (USB → 내 PC, 고객 PC에서는 금지)' 'Invoke-RecordBackup'),
-        (New-MenuItem '백업에서 기록 되살리기 (내 PC → 새 USB)' 'Invoke-RecordRestore')) })
+        (New-MenuItem '백업에서 기록 되살리기 (내 PC → 새 USB)' 'Invoke-RecordRestore'),
+        (New-MenuItem '드라이버 폴더 점검 (빠진 것 · 오래된 것)' 'Invoke-DriverShelf'),
+        (New-MenuItem '이 PC에 남은 기록 정리 (한 줄 명령어로 쓴 뒤)' 'Invoke-Leftover'),
+        (New-MenuItem 'USB 자가 점검 (나가기 전 확인)' 'Invoke-SelfCheck')) })
 )
 
 # 한글은 화면에서 두 칸을 차지하므로 칸 수를 직접 세어 줄을 맞춥니다.
@@ -239,7 +245,9 @@ while ($true) {
     Write-Host '  A. ' -NoNewline -ForegroundColor Cyan
     Write-Host (Format-Pad '올인원 점검' 18) -NoNewline -ForegroundColor Cyan
     Write-Host '★ PC·네트워크·프린터를 한 번에 진단하고 결과 보기' -ForegroundColor Cyan
-    for ($i = 0; $i -lt $MainMenu.Count; $i++) {
+    $simple = Test-SimpleMenu
+    if ($simple) { Show-SimpleMenu }
+    for ($i = 0; $i -lt $MainMenu.Count -and -not $simple; $i++) {
         $m = $MainMenu[$i]
         $arrow = if (@($m.Items).Count) { '▶ ' } else { '   ' }   # ▶는 한글 콘솔에서 두 칸
         Write-Host ('  {0}. ' -f ($i + 1)) -NoNewline
@@ -249,14 +257,18 @@ while ($true) {
     Write-Host '  F. ' -NoNewline -ForegroundColor Cyan
     Write-Host (Format-Pad '방문 마무리' 18) -NoNewline -ForegroundColor Cyan
     Write-Host '★ 떠나기 전: 마무리 점검 · 안내문 · 작업 확인서 · 할 일을 차례대로' -ForegroundColor Cyan
-    Write-Host '  0. 종료'
+    Write-Host "  P. 연습 모드    M. $(if ($simple) { '전체 화면으로' } else { '간단 화면으로' })    0. 종료"
     Write-Host ''
-    Write-Host '  바로가기: "4-1"처럼 입력하면 하위 메뉴를 건너뜁니다 (예: 4-1 인쇄 문제 진단)' -ForegroundColor DarkGray
+    Write-Host '  바로가기: "4-1"처럼 입력하거나, "스캔", "느려요"처럼 말로 입력하면 메뉴를 찾아 줍니다' -ForegroundColor DarkGray
     $choice = ([string](Read-Host '  번호를 고르세요')).Trim()
     if ($choice -eq '0') { exit }
     if ($choice -match '^(a|ㅁ|올인원)$') { Invoke-AllInOne | Out-Host; Wait-Enter '처음 메뉴로'; continue }
     if ($choice -match '^(s|ㄴ|시작)$') { Invoke-VisitStart | Out-Host; Wait-Enter '처음 메뉴로'; continue }
     if ($choice -match '^(f|ㄹ|마무리)$') { Invoke-WrapUp | Out-Host; Wait-Enter '처음 메뉴로'; continue }
+
+    if ($choice -match '^(p|ㅔ|연습)$') { Invoke-Practice | Out-Host; continue }
+    if ($choice -match '^(m|ㅡ)$') { Switch-SimpleMenu; continue }
+    if ($choice -match '^(e|ㄷ)$' -and $simple) { Edit-FavMenus; continue }
 
     if ($choice -match '^(\d)\s*[-. ]?\s*(\d+)$' -and [int]$Matches[1] -ge 1 -and [int]$Matches[1] -le $MainMenu.Count) {
         # 바로가기 (4-1, 41)
@@ -273,6 +285,11 @@ while ($true) {
         $m = $MainMenu[[int]$choice - 1]
         if (@($m.Items).Count) { Show-SubMenu ([int]$choice) $m }
         else { Write-Host ''; if (Invoke-MenuAction $m) { Wait-Enter '처음 메뉴로' } }
+        continue
+    }
+    if ($choice -match '[A-Za-z가-힣]' -and $choice.Length -ge 2) {
+        $m = @(Select-MenuBySearch $choice)[-1]
+        if ($m) { Write-Host ''; Write-Host " [$($m.No) $($m.Title)]" -ForegroundColor Cyan; if (Invoke-MenuAction $m) { Wait-Enter '처음 메뉴로' } }
         continue
     }
     Write-Host ' 잘못된 번호입니다.' -ForegroundColor Red
